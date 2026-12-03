@@ -124,6 +124,41 @@ describe("plans API", { skip }, () => {
     assert.equal(withToken.previewUrl, "https://sites.example.com/preview/abc");
   });
 
+  it("site editor reads and writes the author's own custom values (token required)", async () => {
+    const form = { fullName: "Ed Itor", email: "ed@example.com", bookTitle: "Ed Book", style: "classic", bio: "y".repeat(50) };
+    const { token } = (await server.inject({ method: "POST", url: "/api/get-started", headers: { "content-type": "application/json" }, payload: form })).json() as any;
+
+    const early = await server.inject({ method: "GET", url: `/api/site?email=ed@example.com&t=${token}` });
+    assert.equal(early.statusCode, 409);
+    await updateAuthor(t.app.db, "ed@example.com", { locationId: "locEd123" });
+
+    assert.equal((await server.inject({ method: "GET", url: "/api/site?email=ed@example.com&t=bad" })).statusCode, 401);
+    const read = await server.inject({ method: "GET", url: `/api/site?email=ed@example.com&t=${token}` });
+    assert.equal(read.statusCode, 200);
+    const fields = (read.json() as any).fields as Array<{ label: string }>;
+    assert.ok(fields.some((f) => f.label === "Book Title"));
+
+    t.ghl.calls.length = 0;
+    const save = await server.inject({
+      method: "PUT", url: "/api/site", headers: { "content-type": "application/json" },
+      payload: { email: "ed@example.com", t: token, values: { "Book Title": "New Title", "Not Allowed": "x" } },
+    });
+    assert.equal(save.statusCode, 200);
+    assert.deepEqual((save.json() as any).written, ["Book Title"]);
+    assert.ok(t.ghl.calls.some((c) => c.op === "updateCustomValue" && c.args.includes("New Title")));
+  });
+
+  it("admin can save a payment link by its id", async () => {
+    const res = await server.inject({
+      method: "PUT", url: "/admin/plan-links/planaaaaaa", headers: { "content-type": "application/json", "x-admin-key": ADMIN },
+      payload: { interval: "year", paymentUrl: "6ae6d88e5b49394de8f5896e" },
+    });
+    assert.equal(res.statusCode, 200);
+    const { plans } = (await server.inject({ method: "GET", url: "/api/plans" })).json() as any;
+    const classic = plans.find((p: any) => p.id === "planaaaaaa");
+    assert.equal(classic.prices.find((p: any) => p.interval === "year").paymentUrl, "https://link.fastpaydirect.com/payment-link/6ae6d88e5b49394de8f5896e");
+  });
+
   it("get-started rejects a bad form and an unknown email has no status", async () => {
     const bad = await server.inject({ method: "POST", url: "/api/get-started", headers: { "content-type": "application/json" }, payload: { fullName: "J", email: "nope" } });
     assert.equal(bad.statusCode, 400);

@@ -18,6 +18,7 @@ import {
 import { parseOnboarding } from "./flows/onboarding.ts";
 import { deletePlanLink, getPlans, setPlanLink } from "./flows/plans.ts";
 import { buildStatus, handleSignup, signupSchema, type UploadedFile } from "./flows/signup.ts";
+import { getSiteValues, saveSiteValues, SiteEditorError } from "./flows/siteEditor.ts";
 import { recordEvent } from "./db/authors.ts";
 import { connectedPage, oauthErrorPage } from "./pages.ts";
 
@@ -232,6 +233,35 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
     return reply.header("cache-control", "no-store").send(await buildStatus(app, email, token));
   });
 
+  // Site editor: the author reads / changes the custom values of their own sub-account (signed token).
+  const editorFail = (reply: FastifyReply, error: unknown) => {
+    if (error instanceof SiteEditorError) return reply.code(error.status).send({ error: error.message });
+    app.log.error({ message: String(error), route: "site" }, "site editor failed");
+    return reply.code(503).send({ error: "We could not reach your website right now. Please try again in a minute." });
+  };
+  server.get("/api/site", async (request, reply) => {
+    const query = request.query as Params;
+    try {
+      const email = typeof query["email"] === "string" ? query["email"] : "";
+      const token = typeof query["t"] === "string" ? query["t"] : undefined;
+      return await reply.header("cache-control", "no-store").send(await getSiteValues(app, email, token));
+    } catch (error) {
+      return editorFail(reply, error);
+    }
+  });
+  server.put("/api/site", async (request, reply) => {
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    const values = body["values"];
+    if (typeof values !== "object" || values === null) return reply.code(400).send({ error: "values missing" });
+    try {
+      const email = typeof body["email"] === "string" ? body["email"] : "";
+      const token = typeof body["t"] === "string" ? body["t"] : undefined;
+      return await reply.send({ ok: true, ...(await saveSiteValues(app, email, token, values as Record<string, unknown>)) });
+    } catch (error) {
+      return editorFail(reply, error);
+    }
+  });
+
   // ---- Admin (needs ADMIN_KEY): payment links per plan and billing period ----
   server.get("/admin/plans", async (request, reply) => {
     if (!isAdmin(request)) return reply.code(401).send({ error: "unauthorized" });
@@ -247,7 +277,11 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
     if (!isAdmin(request)) return reply.code(401).send({ error: "unauthorized" });
     const planId = (request.params as Params)["planId"];
     const data = params(request);
-    const url = data["paymentUrl"];
+    // Accepts a full link or just the GHL payment-link id.
+    const rawLink = typeof data["paymentUrl"] === "string" ? data["paymentUrl"].trim() : data["paymentId"];
+    const url = typeof rawLink === "string" && /^[a-f0-9]{24}$/i.test(rawLink.trim())
+      ? `https://link.fastpaydirect.com/payment-link/${rawLink.trim()}`
+      : rawLink;
     const interval = typeof data["interval"] === "string" ? data["interval"] : "month";
     if (typeof planId !== "string" || !/^[A-Za-z0-9_-]{6,64}$/.test(planId)) return reply.code(400).send({ error: "bad plan id" });
     if (!INTERVALS.has(interval)) return reply.code(400).send({ error: "interval must be month or year" });
