@@ -4,7 +4,7 @@ import { directDatabaseUrl, loadConfig, type Config } from "../config.ts";
 import type { AppContext, JobName, Timing } from "../context.ts";
 import { createDb } from "../db/client.ts";
 import { initDatabase } from "../db/init.ts";
-import type { CustomValue, GhlPort } from "../ghl/api.ts";
+import type { CustomValue, GhlPort, RawPlan } from "../ghl/api.ts";
 import { customValueLabels } from "./labels.ts";
 import type { AiService } from "../services/ai.ts";
 import type { BookFacts, BookService } from "../services/books.ts";
@@ -25,6 +25,7 @@ export interface FakeGhl extends GhlPort {
   pagesAfterPolls: number;
   pagePolls: number;
   failOn: Set<string>;
+  plans: RawPlan[];
   tags(): string[];
 }
 
@@ -43,6 +44,12 @@ export function fakeGhl(): FakeGhl {
     pagesAfterPolls: 0,
     pagePolls: 0,
     failOn: new Set(),
+    plans: [],
+    async listPlans() {
+      record("listPlans");
+      maybeFail("listPlans");
+      return fake.plans;
+    },
     mainLocationId: "main-location",
     tags: () =>
       calls.filter((call) => call.op === "addTags").flatMap((call) => call.args[1] as string[]),

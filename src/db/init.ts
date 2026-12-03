@@ -34,6 +34,11 @@ const STATEMENTS = [
     status integer, ok boolean not null, ms integer, note text
   )`,
   `create index if not exists ghl_calls_at_idx on ghl_calls (at)`,
+  `create table if not exists plan_links (
+    plan_id text primary key,
+    payment_url text not null,
+    updated_at timestamptz not null default now()
+  )`,
   `create table if not exists ghl_oauth (
     id text primary key,
     company_id text not null,

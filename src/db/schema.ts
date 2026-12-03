@@ -89,6 +89,13 @@ export const ghlCalls = pgTable(
   (table) => [index("ghl_calls_at_idx").on(table.at)],
 );
 
+/** Payment (checkout) link per GHL SaaS plan. GHL's API does not expose these, so we store them. */
+export const planLinks = pgTable("plan_links", {
+  planId: text("plan_id").primaryKey(),
+  paymentUrl: text("payment_url").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 /** Our GHL app's agency tokens (encrypted, see ghl/oauth.ts). One row, id = 'agency'. */
 export const ghlOauth = pgTable("ghl_oauth", {
   id: text("id").primaryKey(),

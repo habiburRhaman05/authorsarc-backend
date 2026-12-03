@@ -15,6 +15,7 @@ import {
   type HtmlResult,
 } from "./flows/lifecycle.ts";
 import { parseOnboarding } from "./flows/onboarding.ts";
+import { getPlans, setPlanLink } from "./flows/plans.ts";
 import { recordEvent } from "./db/authors.ts";
 import { connectedPage, oauthErrorPage } from "./pages.ts";
 
@@ -137,6 +138,37 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
       app.log.error({ message }, "GHL app connect failed");
       return sendHtml(reply, oauthErrorPage(message));
     }
+  });
+
+  // Public plan list for the pricing page: live from GHL + the saved payment link per plan.
+  server.addHook("onRequest", async (request, reply) => {
+    if (!request.url.startsWith("/api/")) return;
+    reply.header("access-control-allow-origin", "*");
+    reply.header("access-control-allow-methods", "GET, OPTIONS");
+    if (request.method === "OPTIONS") return reply.code(204).send();
+    return undefined;
+  });
+
+  server.get("/api/plans", async (request, reply) => {
+    const email = (request.query as Params)["email"];
+    try {
+      const plans = await getPlans(app, { email: typeof email === "string" && email.includes("@") ? email.trim() : undefined });
+      return await reply.header("cache-control", "public, max-age=60").send({ plans });
+    } catch (error) {
+      app.log.error({ message: String(error) }, "plan list failed");
+      return reply.code(502).send({ error: "plans unavailable" });
+    }
+  });
+
+  // Save a plan's payment link (GHL's API does not expose it). Admin only.
+  server.put("/admin/plan-links/:planId", async (request, reply) => {
+    if (!isAdmin(request)) return reply.code(401).send({ error: "unauthorized" });
+    const planId = (request.params as Params)["planId"];
+    const url = params(request)["paymentUrl"];
+    if (typeof planId !== "string" || !/^[A-Za-z0-9_-]{6,64}$/.test(planId)) return reply.code(400).send({ error: "bad plan id" });
+    if (typeof url !== "string" || !/^https:\/\//.test(url) || url.length > 2000) return reply.code(400).send({ error: "paymentUrl must be an https URL" });
+    await setPlanLink(app, planId, url);
+    return reply.send({ ok: true });
   });
 
   // Author-facing pages (signed links).

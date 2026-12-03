@@ -19,6 +19,17 @@ export interface CustomValue {
   value: string | undefined;
 }
 
+/** A SaaS plan as GHL returns it (only the fields we use). */
+export interface RawPlan {
+  planId: string;
+  title: string;
+  description?: string;
+  trialPeriod?: number;
+  planLevel?: number;
+  features?: string[];
+  prices?: Array<{ id: string; billingInterval: string; active?: boolean; amount: number; currency: string; symbol?: string }>;
+}
+
 /** What the flows need from GHL. Tests supply a fake; production uses GhlApi. */
 export interface GhlPort {
   readonly mainLocationId: string;
@@ -43,6 +54,7 @@ export interface GhlPort {
     file: { data: Uint8Array; fileName: string; name: string; contentType: string },
     ctx: GhlContext,
   ): Promise<{ status: number; url: string | undefined; message: string | undefined }>;
+  listPlans(ctx: GhlContext): Promise<RawPlan[]>;
 }
 
 /** Operations the author flows need. Everything goes through the guarded client. */
@@ -55,6 +67,15 @@ export class GhlApi implements GhlPort {
     this.#client = client;
     this.#companyId = companyId;
     this.#mainLocationId = mainLocationId;
+  }
+
+  async listPlans(ctx: GhlContext): Promise<RawPlan[]> {
+    const response = await this.#client.request<{ data?: RawPlan[] }>({
+      method: "GET",
+      path: `/saas-api/public-api/agency-plans/${this.#companyId}`,
+      ctx,
+    });
+    return Array.isArray(response.data?.data) ? response.data.data : [];
   }
 
   get mainLocationId(): string {
