@@ -1,0 +1,22 @@
+/** The custom value names the author site template has (what AC-3 writes into). */
+export const customValueLabels = [
+  "Author Name",
+  "Author Tagline",
+  "Author Bio Short",
+  "Author Bio Long",
+  "Author Photo Url",
+  "Book Title",
+  "Book Subtitle",
+  "Book Blurb Short",
+  "Book Description Long",
+  "Book Genre",
+  "Book Highlights",
+  "Book Cover Url",
+  "Isbn",
+  "Amazon Affiliate Url",
+  "Meta Description",
+  "Social Facebook",
+  "Social Instagram",
+  "Social X",
+  "Social Website",
+] as const;

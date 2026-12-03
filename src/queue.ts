@@ -1,0 +1,84 @@
+import { PgBoss } from "pg-boss";
+import { directDatabaseUrl } from "./config.ts";
+import { JOBS, type AppContext, type JobName, type JobQueue } from "./context.ts";
+import { runTrialBuild, markBuildFailed } from "./flows/trialBuild.ts";
+import { applySiteActive, cleanupUnpaid, expireTrials } from "./flows/lifecycle.ts";
+import { makeCover3d } from "./flows/cover3d.ts";
+import { writeAuthorValues } from "./flows/installValues.ts";
+import { getAuthor } from "./db/authors.ts";
+import type { OnboardingInput } from "./flows/onboarding.ts";
+
+const RETRY_LIMIT = 3;
+
+const JOB_OPTIONS = {
+  [JOBS.trialBuild]: { retryLimit: RETRY_LIMIT, retryDelay: 30, retryBackoff: true, expireInSeconds: 3600 },
+  [JOBS.siteActive]: { retryLimit: 5, retryDelay: 10, retryBackoff: true, expireInSeconds: 300 },
+  [JOBS.installValues]: { retryLimit: RETRY_LIMIT, retryDelay: 30, retryBackoff: true, expireInSeconds: 900 },
+  [JOBS.cover3d]: { retryLimit: 2, retryDelay: 30, retryBackoff: true, expireInSeconds: 900 },
+  [JOBS.expireTrials]: { retryLimit: 2, retryDelay: 60, expireInSeconds: 900 },
+  [JOBS.cleanupUnpaid]: { retryLimit: 2, retryDelay: 60, expireInSeconds: 900 },
+} as const satisfies Record<JobName, object>;
+
+export function createBoss(databaseUrl: string): PgBoss {
+  // pg-boss needs a direct (non-pooled) connection for its locking.
+  return new PgBoss({ connectionString: directDatabaseUrl(databaseUrl), schema: "pgboss" });
+}
+
+export function bossQueue(boss: PgBoss): JobQueue {
+  return {
+    async enqueue(name, data) {
+      await boss.send(name, data, JOB_OPTIONS[name]);
+    },
+  };
+}
+
+interface TrialBuildData {
+  input: OnboardingInput;
+}
+
+/** Registers every background job. Each job is retried by the queue; failures are visible in author_events. */
+export async function registerWorkers(boss: PgBoss, app: AppContext): Promise<void> {
+  for (const name of Object.values(JOBS)) await boss.createQueue(name);
+
+  await boss.work<TrialBuildData>(JOBS.trialBuild, async (jobs) => {
+    for (const job of jobs) {
+      try {
+        await runTrialBuild(app, job.id, job.data.input);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        app.log.error({ job: job.id, email: job.data.input.email, message }, "trial build failed");
+        if (job.retryCount >= RETRY_LIMIT) await markBuildFailed(app, job.data.input.email, message);
+        throw error;
+      }
+    }
+  });
+
+  await boss.work<{ email: string; active: boolean }>(JOBS.siteActive, async (jobs) => {
+    for (const job of jobs) await applySiteActive(app, job.data.email, job.data.active);
+  });
+
+  await boss.work<{ email: string; locationId: string }>(JOBS.installValues, async (jobs) => {
+    for (const job of jobs) {
+      const author = await getAuthor(app.db, job.data.email);
+      if (author) await writeAuthorValues(app, author, job.data.locationId);
+    }
+  });
+
+  await boss.work<{ email: string }>(JOBS.cover3d, async (jobs) => {
+    for (const job of jobs) await makeCover3d(app, job.data.email);
+  });
+
+  await boss.work(JOBS.expireTrials, async () => {
+    const result = await expireTrials(app);
+    app.log.info({ expired: result.expired.length }, "trial expiry run finished");
+  });
+
+  await boss.work(JOBS.cleanupUnpaid, async () => {
+    const result = await cleanupUnpaid(app);
+    app.log.info({ tagged: result.tagged.length }, "90-day cleanup run finished");
+  });
+
+  // Same times Make used (09:00 and 09:30 New York).
+  await boss.schedule(JOBS.expireTrials, "0 9 * * *", null, { tz: app.config.TIMEZONE });
+  await boss.schedule(JOBS.cleanupUnpaid, "30 9 * * *", null, { tz: app.config.TIMEZONE });
+}

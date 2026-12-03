@@ -1,0 +1,246 @@
+import type { GhlClient, GhlContext } from "./client.ts";
+
+interface LocationSearch {
+  locations?: Array<{ id?: string }>;
+}
+interface CustomValueList {
+  customValues?: Array<{ id: string; name: string; value?: string }>;
+}
+interface ContactResponse {
+  contact?: { id?: string };
+}
+interface FunnelList {
+  funnels?: Array<{ _id?: string; id?: string }>;
+}
+
+export interface CustomValue {
+  id: string;
+  name: string;
+  value: string | undefined;
+}
+
+/** What the flows need from GHL. Tests supply a fake; production uses GhlApi. */
+export interface GhlPort {
+  readonly mainLocationId: string;
+  findLocationByEmail(email: string, ctx: GhlContext): Promise<string | undefined>;
+  upsertContact(
+    contact: { name: string; firstName: string; lastName: string; email: string; phone: string; source: string; website: string },
+    ctx: GhlContext,
+  ): Promise<string>;
+  addTags(contactId: string, tags: string[], ctx: GhlContext): Promise<void>;
+  getContact(contactId: string, ctx: GhlContext): Promise<{ email: string; website: string; companyName: string; tags: string[] } | undefined>;
+  updateContact(contactId: string, body: Record<string, unknown>, ctx: GhlContext): Promise<boolean>;
+  listCustomValues(locationId: string, ctx: GhlContext): Promise<CustomValue[] | undefined>;
+  updateCustomValue(locationId: string, id: string, name: string, value: string, ctx: GhlContext): Promise<void>;
+  createCustomValue(locationId: string, name: string, value: string, ctx: GhlContext): Promise<void>;
+  setSiteActive(locationId: string, active: boolean, ctx: GhlContext): Promise<"updated" | "created" | "no-access">;
+  listFunnelPageIds(locationId: string, ctx: GhlContext): Promise<string[]>;
+  createLocationAdminUser(
+    user: { firstName: string; lastName: string; email: string; password: string; locationId: string },
+    ctx: GhlContext,
+  ): Promise<number>;
+  uploadMedia(
+    file: { data: Uint8Array; fileName: string; name: string; contentType: string },
+    ctx: GhlContext,
+  ): Promise<{ status: number; url: string | undefined; message: string | undefined }>;
+}
+
+/** Operations the author flows need. Everything goes through the guarded client. */
+export class GhlApi implements GhlPort {
+  readonly #client: GhlClient;
+  readonly #companyId: string;
+  readonly #mainLocationId: string;
+
+  constructor(client: GhlClient, companyId: string, mainLocationId: string) {
+    this.#client = client;
+    this.#companyId = companyId;
+    this.#mainLocationId = mainLocationId;
+  }
+
+  get mainLocationId(): string {
+    return this.#mainLocationId;
+  }
+
+  /** The SaaS sub-account GHL created for this author (found by their email), if it exists yet. */
+  async findLocationByEmail(email: string, ctx: GhlContext): Promise<string | undefined> {
+    const response = await this.#client.request<LocationSearch>({
+      method: "GET",
+      path: "/locations/search",
+      query: { companyId: this.#companyId, email, limit: 5 },
+      allowError: true,
+      ctx,
+    });
+    return response.ok ? response.data.locations?.[0]?.id : undefined;
+  }
+
+  async upsertContact(
+    contact: { name: string; firstName: string; lastName: string; email: string; phone: string; source: string; website: string },
+    ctx: GhlContext,
+  ): Promise<string> {
+    const response = await this.#client.request<ContactResponse>({
+      method: "POST",
+      path: "/contacts/upsert",
+      body: { locationId: this.#mainLocationId, ...contact },
+      ctx,
+    });
+    const id = response.data.contact?.id;
+    if (!id) throw new Error("GHL contact upsert returned no contact id");
+    return id;
+  }
+
+  async addTags(contactId: string, tags: string[], ctx: GhlContext): Promise<void> {
+    await this.#client.request({
+      method: "POST",
+      path: `/contacts/${contactId}/tags`,
+      body: { tags },
+      ctx,
+    });
+  }
+
+  async getContact(
+    contactId: string,
+    ctx: GhlContext,
+  ): Promise<{ email: string; website: string; companyName: string; tags: string[] } | undefined> {
+    const response = await this.#client.request<{ contact?: Record<string, unknown> }>({
+      method: "GET",
+      path: `/contacts/${contactId}`,
+      allowError: true,
+      ctx,
+    });
+    const contact = response.data?.contact;
+    if (!response.ok || !contact) return undefined;
+    const text = (value: unknown): string => (typeof value === "string" ? value : "");
+    const tags = Array.isArray(contact["tags"]) ? (contact["tags"] as unknown[]).map((tag) => String(tag).toLowerCase()) : [];
+    return { email: text(contact["email"]), website: text(contact["website"]), companyName: text(contact["companyName"]), tags };
+  }
+
+  async updateContact(contactId: string, body: Record<string, unknown>, ctx: GhlContext): Promise<boolean> {
+    const response = await this.#client.request({
+      method: "PUT",
+      path: `/contacts/${contactId}`,
+      body,
+      allowError: true,
+      ctx,
+    });
+    return response.ok;
+  }
+
+  async listCustomValues(locationId: string, ctx: GhlContext): Promise<CustomValue[] | undefined> {
+    const response = await this.#client.request<CustomValueList>({
+      method: "GET",
+      path: `/locations/${locationId}/customValues`,
+      locationId,
+      allowError: true,
+      ctx,
+    });
+    if (!response.ok) return undefined;
+    return (response.data.customValues ?? []).map((entry) => ({ id: entry.id, name: entry.name, value: entry.value }));
+  }
+
+  async updateCustomValue(locationId: string, id: string, name: string, value: string, ctx: GhlContext): Promise<void> {
+    await this.#client.request({
+      method: "PUT",
+      path: `/locations/${locationId}/customValues/${id}`,
+      body: { name, value },
+      locationId,
+      ctx,
+    });
+  }
+
+  async createCustomValue(locationId: string, name: string, value: string, ctx: GhlContext): Promise<void> {
+    await this.#client.request({
+      method: "POST",
+      path: `/locations/${locationId}/customValues`,
+      body: { name, value },
+      locationId,
+      ctx,
+    });
+  }
+
+  /** Sets "Site Active" to 1 or 0, creating the custom value if the sub-account doesn't have it yet. */
+  async setSiteActive(locationId: string, active: boolean, ctx: GhlContext): Promise<"updated" | "created" | "no-access"> {
+    const values = await this.listCustomValues(locationId, ctx);
+    if (values === undefined) return "no-access";
+    const value = active ? "1" : "0";
+    const existing = values.find((entry) => entry.name === "Site Active");
+    if (existing) {
+      await this.updateCustomValue(locationId, existing.id, "Site Active", value, ctx);
+      return "updated";
+    }
+    await this.createCustomValue(locationId, "Site Active", value, ctx);
+    return "created";
+  }
+
+  /** Page ids of the author's first funnel (the first one is used for the site preview link). */
+  async listFunnelPageIds(locationId: string, ctx: GhlContext): Promise<string[]> {
+    const funnels = await this.#client.request<FunnelList>({
+      method: "GET",
+      path: "/funnels/funnel/list",
+      query: { locationId, limit: 10, offset: 0 },
+      locationId,
+      allowError: true,
+      ctx,
+    });
+    const funnelId = funnels.data?.funnels?.[0]?._id ?? funnels.data?.funnels?.[0]?.id;
+    if (!funnels.ok || !funnelId) return [];
+
+    const pages = await this.#client.request<unknown>({
+      method: "GET",
+      path: "/funnels/page",
+      query: { locationId, funnelId, limit: 10, offset: 0 },
+      locationId,
+      allowError: true,
+      ctx,
+    });
+    if (!pages.ok) return [];
+    const list = Array.isArray(pages.data) ? pages.data : ((pages.data as { pages?: unknown[] } | null)?.pages ?? []);
+    return (list as Array<{ _id?: string; id?: string }>)
+      .map((page) => page._id ?? page.id)
+      .filter((id): id is string => typeof id === "string" && id !== "");
+  }
+
+  /** Creates the author's login for their own sub-account. Returns the HTTP status (non-2xx is tolerated). */
+  async createLocationAdminUser(
+    user: { firstName: string; lastName: string; email: string; password: string; locationId: string },
+    ctx: GhlContext,
+  ): Promise<number> {
+    const response = await this.#client.request({
+      method: "POST",
+      path: "/users/",
+      body: {
+        companyId: this.#companyId,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        email: user.email,
+        password: user.password,
+        type: "account",
+        role: "admin",
+        locationIds: [user.locationId],
+      },
+      allowError: true,
+      ctx,
+    });
+    return response.status;
+  }
+
+  async uploadMedia(
+    file: { data: Uint8Array; fileName: string; name: string; contentType: string },
+    ctx: GhlContext,
+  ): Promise<{ status: number; url: string | undefined; message: string | undefined }> {
+    const form = new FormData();
+    form.set("file", new Blob([file.data as BlobPart], { type: file.contentType }), file.fileName);
+    form.set("name", file.name);
+    form.set("hosted", "false");
+    form.set("altId", this.#mainLocationId);
+    form.set("altType", "location");
+    const response = await this.#client.request<{ url?: string; message?: string }>({
+      method: "POST",
+      path: "/medias/upload-file",
+      form,
+      allowError: true,
+      ctx,
+    });
+    const data = (response.data ?? {}) as { url?: string; message?: string };
+    return { status: response.status, url: data.url, message: data.message };
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "name": "make-workflow-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Custom Node.js backend foundation for replacing Make.com workflows",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env --watch src/index.ts",
+    "build": "tsc",
+    "start": "node --env-file-if-exists=.env dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "test": "node --env-file-if-exists=.env --test \"src/**/*.test.ts\"",
+    "db:init": "node --env-file=.env src/scripts/db-init.ts",
+    "db:import": "node --env-file=.env src/scripts/import-make-authors.ts",
+    "ghl:check": "node --env-file=.env src/scripts/ghl-check.ts",
+    "links:migrate": "node --env-file=.env src/scripts/migrate-contact-links.ts",
+    "e2e": "node --env-file=.env src/scripts/e2e.ts",
+    "smoke": "node src/scripts/smoke.ts"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
+    "drizzle-kit": "^0.31.11",
+    "pino-pretty": "^13.2.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@fastify/formbody": "^9.0.2",
+    "drizzle-orm": "^0.45.4",
+    "fastify": "^5.12.8",
+    "openai": "^7.68.0",
+    "pg": "^8.23.1",
+    "pg-boss": "^12.40.1",
+    "zod": "^4.6.7"
+  }
+}

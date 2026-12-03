@@ -1,0 +1,169 @@
+import { JOBS, type AppContext } from "../context.ts";
+import {
+  getAuthor,
+  listTrialAuthorsWithContact,
+  listUnpaidAuthorsWithContact,
+  recordEvent,
+  updateAuthor,
+} from "../db/authors.ts";
+import { addDays, todayIn } from "../lib/dates.ts";
+import { normEmail, verifyLinkToken } from "../lib/links.ts";
+import { clean } from "../lib/text.ts";
+import {
+  accountPage,
+  cancelConfirmPage,
+  cancelledPage,
+  invalidLinkPage,
+  nothingToReactivatePage,
+  reactivateRedirectPage,
+} from "../pages.ts";
+
+type Query = Record<string, unknown>;
+
+export interface HtmlResult {
+  status: number;
+  html: string;
+  noStore?: boolean;
+}
+
+const ok = (html: string, noStore = false): HtmlResult => ({ status: 200, html, noStore });
+
+/** My Account page (signed link). */
+export async function accountView(app: AppContext, query: Query): Promise<HtmlResult> {
+  const email = normEmail(query["e"]);
+  const token = clean(query["t"]);
+  const options = { supportEmail: app.config.SUPPORT_EMAIL };
+  const author = email === "" ? undefined : await getAuthor(app.db, email);
+  if (!verifyLinkToken(email, token, app.config.LINK_SECRET) || !author) return ok(invalidLinkPage(options));
+  return ok(
+    accountPage(
+      {
+        name: author.name,
+        billingStatus: author.billingStatus,
+        trialEndAt: author.trialEndAt,
+        email,
+        token,
+        baseUrl: app.config.PUBLIC_BASE_URL,
+      },
+      options,
+    ),
+  );
+}
+
+/**
+ * Cancel (signed link, two steps so email scanners that open links can't cancel by accident):
+ * first visit asks to confirm; the confirm link (c=1) cancels.
+ */
+export async function cancelView(app: AppContext, query: Query): Promise<HtmlResult> {
+  const email = normEmail(query["e"]);
+  const token = clean(query["t"]);
+  const options = { supportEmail: app.config.SUPPORT_EMAIL };
+  if (!verifyLinkToken(email, token, app.config.LINK_SECRET)) return ok(invalidLinkPage({ ...options, mentionAccount: true }), true);
+
+  const base = app.config.PUBLIC_BASE_URL;
+  if (clean(query["c"]) !== "1") return ok(cancelConfirmPage({ email, token, baseUrl: base }, options), true);
+
+  const author = await getAuthor(app.db, email);
+  if (!author) return ok(invalidLinkPage({ ...options, mentionAccount: true }), true);
+
+  if (author.billingStatus !== "cancelled") {
+    await updateAuthor(app.db, email, {
+      cancelledAt: todayIn(app.config.TIMEZONE, app.now()),
+      billingStatus: "cancelled",
+    });
+    if (author.contactId) await app.ghl.addTags(author.contactId, ["cancelled"], { flow: "cancel", email });
+    await recordEvent(app.db, email, "cancelled");
+    if (author.locationId) await app.queue.enqueue(JOBS.siteActive, { email, active: false });
+  }
+  return ok(cancelledPage({ email, baseUrl: base }, options), true);
+}
+
+/** Reactivate: sends cancelled/expired authors to checkout. */
+export async function reactivateView(app: AppContext, query: Query): Promise<HtmlResult> {
+  const email = normEmail(query["e"]);
+  const author = email === "" ? undefined : await getAuthor(app.db, email);
+  const billing = author?.billingStatus ?? "";
+  const eligible = author !== undefined && billing !== "active" && billing !== "trial" && billing !== "pending";
+  return ok(eligible ? reactivateRedirectPage(app.config.CHECKOUT_URL, author.email) : nothingToReactivatePage());
+}
+
+/**
+ * Invoice paid (GHL payment webhook): first payment after the trial, or a reactivation payment.
+ * Marks the author active, tags the contact and switches the site back on.
+ */
+export async function handleInvoicePaid(app: AppContext, body: Query): Promise<{ activated: boolean }> {
+  const email = normEmail(body["email"]);
+  if (email === "") return { activated: false };
+  const author = await getAuthor(app.db, email);
+  if (!author) return { activated: false };
+
+  const billing = author.billingStatus ?? "";
+  const today = todayIn(app.config.TIMEZONE, app.now());
+  const reactivation = billing !== "active" && billing !== "trial" && billing !== "pending";
+  const firstPaymentAfterTrial = billing === "trial" && author.trialEndAt !== null && author.trialEndAt <= today;
+  if (!reactivation && !firstPaymentAfterTrial) return { activated: false };
+
+  await updateAuthor(app.db, email, { cancelledAt: null, billingStatus: "active" });
+  await recordEvent(app.db, email, "payment_received", { was: billing });
+  if (author.contactId) {
+    await app.ghl.addTags(author.contactId, ["reactivated", "active-customer"], { flow: "invoice-paid", email });
+  }
+  if (author.locationId) await app.queue.enqueue(JOBS.siteActive, { email, active: true });
+  return { activated: true };
+}
+
+/** Job: switch the author's site on or off ("Site Active" custom value in their sub-account). */
+export async function applySiteActive(app: AppContext, email: string, active: boolean): Promise<void> {
+  const author = await getAuthor(app.db, email);
+  if (!author?.locationId) return;
+  const outcome = await app.ghl.setSiteActive(author.locationId, active, { flow: "site-active", email });
+  await recordEvent(app.db, email, "site_active", { active, outcome });
+}
+
+const startsWithPrefix = (email: string, prefix: string): boolean =>
+  prefix === "" || email.toLowerCase().startsWith(prefix.toLowerCase());
+
+/** Daily 09:00: trials that ended get the "trial-expired" tag and their site is switched off. */
+export async function expireTrials(app: AppContext): Promise<{ expired: string[] }> {
+  const today = todayIn(app.config.TIMEZONE, app.now());
+  const expired: string[] = [];
+  for (const author of await listTrialAuthorsWithContact(app.db)) {
+    const due =
+      author.trialEndAt !== null &&
+      author.trialEndAt < today &&
+      author.cancelledAt === null &&
+      startsWithPrefix(author.email, app.config.EXPIRE_EMAIL_PREFIX);
+    if (!due || !author.contactId) continue;
+    try {
+      await app.ghl.addTags(author.contactId, ["trial-expired"], { flow: "expire", email: author.email });
+      await updateAuthor(app.db, author.email, { cancelledAt: today });
+      await recordEvent(app.db, author.email, "trial_expired");
+      if (author.locationId) await app.queue.enqueue(JOBS.siteActive, { email: author.email, active: false });
+      expired.push(author.email);
+    } catch (error) {
+      app.log.error({ email: author.email, error: String(error) }, "trial expiry failed for author");
+    }
+  }
+  return { expired };
+}
+
+/** Daily 09:30: authors unpaid for 90+ days are tagged "deletion-due" for review (nothing is deleted). */
+export async function cleanupUnpaid(app: AppContext): Promise<{ tagged: string[] }> {
+  const cutoff = addDays(todayIn(app.config.TIMEZONE, app.now()), -90);
+  const tagged: string[] = [];
+  for (const author of await listUnpaidAuthorsWithContact(app.db)) {
+    const due =
+      author.trialEndAt !== null &&
+      author.trialEndAt < cutoff &&
+      startsWithPrefix(author.email, app.config.EXPIRE_EMAIL_PREFIX);
+    if (!due || !author.contactId) continue;
+    try {
+      await app.ghl.addTags(author.contactId, ["deletion-due"], { flow: "cleanup", email: author.email });
+      await recordEvent(app.db, author.email, "deletion_due");
+      tagged.push(author.email);
+    } catch (error) {
+      app.log.error({ email: author.email, error: String(error) }, "cleanup tag failed for author");
+    }
+  }
+  return { tagged };
+}

@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+npm-debug.log*
+scripts/_scratch/
+
+.secret.env
+*.secret.env
+make-export/
+*.log
