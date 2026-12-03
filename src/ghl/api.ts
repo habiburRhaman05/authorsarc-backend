@@ -188,7 +188,7 @@ export class GhlApi implements GhlPort {
       ctx,
     });
     const str = (value: unknown): string => (typeof value === "string" ? value : "");
-    const fans = (response.data.contacts ?? []).map((c) => ({
+    const all = (response.data.contacts ?? []).map((c) => ({
       id: str(c["id"]),
       name: [str(c["firstNameLowerCase"] ?? c["firstName"]), str(c["lastNameLowerCase"] ?? c["lastName"])].join(" ").trim()
         .replace(/\b\w/g, (m) => m.toUpperCase()) || str(c["contactName"]),
@@ -197,7 +197,10 @@ export class GhlApi implements GhlPort {
       dateAdded: str(c["dateAdded"]),
       tags: Array.isArray(c["tags"]) ? (c["tags"] as unknown[]).filter((t): t is string => typeof t === "string") : [],
     }));
-    return { fans, total: typeof response.data.total === "number" ? response.data.total : fans.length };
+    // The snapshot ships GHL's sample contacts ("(Example) Casey Morgan"): not real fans.
+    const fans = all.filter((f) => !/^\(example\)/i.test(f.name));
+    const total = typeof response.data.total === "number" ? response.data.total - (all.length - fans.length) : fans.length;
+    return { fans, total: Math.max(total, fans.length) };
   }
 
   async updateCustomValue(locationId: string, id: string, name: string, value: string, ctx: GhlContext): Promise<void> {
