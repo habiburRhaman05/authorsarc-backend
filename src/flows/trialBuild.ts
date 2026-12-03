@@ -137,6 +137,8 @@ export async function runTrialBuild(app: AppContext, jobId: string, input: Onboa
       trialStartAt: trialStart,
       trialEndAt: addDays(trialStart, 14),
       buildState: { jobId, done: [], warnings: [] },
+      // Keep a sub-account the owner already linked (buyer paid with a different email).
+      locationId: existing?.locationId ?? null,
     });
     await recordEvent(app.db, email, "trial_started", { trialStart });
   });
