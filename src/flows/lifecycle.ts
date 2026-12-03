@@ -50,6 +50,22 @@ export async function accountView(app: AppContext, query: Query): Promise<HtmlRe
   );
 }
 
+/** Same as Make's AC-Cancel: mark cancelled, tag the contact, switch the site off. False if there is no such author. */
+export async function cancelAuthor(app: AppContext, email: string): Promise<boolean> {
+  const author = await getAuthor(app.db, email);
+  if (!author) return false;
+  if (author.billingStatus !== "cancelled") {
+    await updateAuthor(app.db, email, {
+      cancelledAt: todayIn(app.config.TIMEZONE, app.now()),
+      billingStatus: "cancelled",
+    });
+    if (author.contactId) await app.ghl.addTags(author.contactId, ["cancelled"], { flow: "cancel", email });
+    await recordEvent(app.db, email, "cancelled");
+    if (author.locationId) await app.queue.enqueue(JOBS.siteActive, { email, active: false });
+  }
+  return true;
+}
+
 /**
  * Cancel (signed link, two steps so email scanners that open links can't cancel by accident):
  * first visit asks to confirm; the confirm link (c=1) cancels.
@@ -63,18 +79,7 @@ export async function cancelView(app: AppContext, query: Query): Promise<HtmlRes
   const base = app.config.PUBLIC_BASE_URL;
   if (clean(query["c"]) !== "1") return ok(cancelConfirmPage({ email, token, baseUrl: base }, options), true);
 
-  const author = await getAuthor(app.db, email);
-  if (!author) return ok(invalidLinkPage({ ...options, mentionAccount: true }), true);
-
-  if (author.billingStatus !== "cancelled") {
-    await updateAuthor(app.db, email, {
-      cancelledAt: todayIn(app.config.TIMEZONE, app.now()),
-      billingStatus: "cancelled",
-    });
-    if (author.contactId) await app.ghl.addTags(author.contactId, ["cancelled"], { flow: "cancel", email });
-    await recordEvent(app.db, email, "cancelled");
-    if (author.locationId) await app.queue.enqueue(JOBS.siteActive, { email, active: false });
-  }
+  if (!(await cancelAuthor(app, email))) return ok(invalidLinkPage({ ...options, mentionAccount: true }), true);
   return ok(cancelledPage({ email, baseUrl: base }, options), true);
 }
 

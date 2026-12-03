@@ -123,6 +123,18 @@ describe("logins, author dashboard and owner panel", { skip }, () => {
     assert.equal((await server.inject({ method: "DELETE", url: `/api/me/books/${id}`, headers: auth(authorToken) })).statusCode, 200);
   });
 
+  it("domain request is validated and saved; cancel tags the contact like Make did", async () => {
+    const bad = await server.inject({ method: "PUT", url: "/api/me/domain", headers: { ...auth(authorToken), ...json }, payload: { domain: "not a domain" } });
+    assert.equal(bad.statusCode, 400);
+    const ok = await server.inject({ method: "PUT", url: "/api/me/domain", headers: { ...auth(authorToken), ...json }, payload: { domain: "https://Books.Example.com/x" } });
+    assert.deepEqual(ok.json(), { name: "books.example.com", status: "requested" });
+    assert.equal(((await server.inject({ method: "GET", url: "/api/me/overview", headers: auth(authorToken) })).json() as any).domain.name, "books.example.com");
+
+    const cancelled = await server.inject({ method: "POST", url: "/api/me/cancel", headers: auth(authorToken) });
+    assert.equal(cancelled.statusCode, 200);
+    assert.equal(((await server.inject({ method: "GET", url: "/api/me/overview", headers: auth(authorToken) })).json() as any).billing.status, "cancelled");
+  });
+
   it("owner panel: stats, author list/detail, login links, disabling a login", async () => {
     const setup = await issueSetupToken(t.app.db, "owner@example.com", { role: "owner", now: t.app.now() });
     const owner = (await server.inject({ method: "POST", url: "/api/auth/set-password", headers: json, payload: { email: "owner@example.com", token: setup, password: PASSWORD } })).json() as any;

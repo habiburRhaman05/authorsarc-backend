@@ -6,11 +6,13 @@ import { authorDetail, listAuthors, loginLink, ownerStats, setLoginDisabled } fr
 import {
   authorOverview,
   bookSchema,
+  cancelMySubscription,
   createBook,
   DashboardError,
   deleteBook,
   getSiteValues,
   listFans,
+  requestDomain,
   saveSiteValues,
   updateBook,
 } from "../flows/siteEditor.ts";
@@ -147,6 +149,8 @@ export function registerDashboardRoutes(server: FastifyInstance, app: AppContext
     if (!Number.isSafeInteger(id) || id <= 0) throw new DashboardError(400, "bad book id");
     return id;
   };
+  server.post("/api/me/cancel", as("author", async (user, _request, reply) => reply.send(await cancelMySubscription(app, user.email))));
+  server.put("/api/me/domain", as("author", async (user, request, reply) => reply.send(await requestDomain(app, user.email, ((request.body ?? {}) as Params)["domain"]))));
   server.post("/api/me/books", as("author", async (user, request, reply) => reply.code(201).send({ book: await createBook(app, user.email, bookBody(request)) })));
   server.put("/api/me/books/:id", as("author", async (user, request, reply) => reply.send({ book: await updateBook(app, user.email, bookId(request), bookBody(request)) })));
   server.delete(

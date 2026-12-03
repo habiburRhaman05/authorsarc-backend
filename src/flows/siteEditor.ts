@@ -1,9 +1,10 @@
 import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { AppContext } from "../context.ts";
-import { getAuthor, recordEvent } from "../db/authors.ts";
+import { getAuthor, recordEvent, updateAuthor } from "../db/authors.ts";
 import { books, type Author } from "../db/schema.ts";
 import { customValueMap } from "./installValues.ts";
+import { cancelAuthor } from "./lifecycle.ts";
 import { buildStatus } from "./signup.ts";
 
 /** Custom values the author may edit from the dashboard (same set the build writes). */
@@ -49,7 +50,8 @@ export async function authorOverview(app: AppContext, email: string) {
       tagline: author.tagline ?? "",
       style: author.template ?? "",
     },
-    billing: { status: author.billingStatus ?? "pending", trialEndsAt: author.trialEndAt, cancelledAt: author.cancelledAt },
+    billing: { status: author.billingStatus ?? "pending", trialEndsAt: author.trialEndAt, cancelledAt: author.cancelledAt, trialStartAt: author.trialStartAt },
+    domain: { name: author.customDomain ?? "", status: author.domainStatus ?? "" },
     site: { ready: status.stage === "ready", stage: status.stage, percent: status.percent, previewUrl: status.previewUrl ?? null, hasSubAccount: Boolean(author.locationId) },
     books: list,
   };
@@ -153,4 +155,28 @@ export async function listFans(app: AppContext, email: string, options: { page: 
   const page = Math.max(1, Math.min(500, options.page));
   const result = await app.ghl.listFans(author.locationId, { page, limit: 25, query: options.query?.slice(0, 100) }, { flow: "fans", email });
   return { ...result, page };
+}
+
+// ---- Subscription and domain ----
+
+export async function cancelMySubscription(app: AppContext, email: string) {
+  await authorOf(app, email);
+  await cancelAuthor(app, email);
+  return { billingStatus: "cancelled" };
+}
+
+const DOMAIN = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
+
+/** The author asks for a custom domain; connecting it to the GHL site is a manual step for the owner. */
+export async function requestDomain(app: AppContext, email: string, raw: unknown) {
+  await authorOf(app, email);
+  const text = typeof raw === "string" ? raw.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "") : "";
+  if (text === "") {
+    await updateAuthor(app.db, email, { customDomain: null, domainStatus: null });
+    return { name: "", status: "" };
+  }
+  if (!DOMAIN.test(text)) throw new DashboardError(400, "Enter a domain like books.yourname.com");
+  await updateAuthor(app.db, email, { customDomain: text, domainStatus: "requested" });
+  await recordEvent(app.db, email, "domain_requested", { domain: text });
+  return { name: text, status: "requested" };
 }

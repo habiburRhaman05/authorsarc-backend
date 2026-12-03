@@ -42,6 +42,9 @@ export const authors = pgTable(
     buildState: jsonb("build_state").$type<BuildState>().notNull().default({}),
     /** Everything the author typed into the get-started form (no files), as submitted. */
     signup: jsonb("signup").$type<Record<string, unknown>>(),
+    /** Custom domain the author asked to connect (connected by the owner in GHL). */
+    customDomain: text("custom_domain"),
+    domainStatus: text("domain_status"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
