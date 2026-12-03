@@ -142,7 +142,13 @@ export async function runTrialBuild(app: AppContext, jobId: string, input: Onboa
   });
 
   // 2. Wait for GHL to create the author's sub-account (SaaS), checking every few seconds.
+  // A sub-account linked by hand (owner, when the buyer paid with a different email) wins over the email search.
   await step("locate-sub-account", { fatal: true }, async () => {
+    const linked = (await getAuthor(app.db, email))?.locationId ?? "";
+    if (linked !== "") {
+      await updateAuthor(app.db, email, { status: "location_created" });
+      return;
+    }
     const locationId = await pollUntil(() => app.ghl.findLocationByEmail(email, ctx), {
       intervalMs: app.timing.pollMs,
       timeoutMs: app.timing.locationTimeoutMs,
