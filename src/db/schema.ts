@@ -1,4 +1,4 @@
-import { bigserial, boolean, date, index, integer, jsonb, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import { bigserial, boolean, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
 
 /** One row per author. Replaces the Make data store "authors" (key = lower-cased email). */
 export const authors = pgTable(
@@ -52,6 +52,8 @@ export const authors = pgTable(
 export interface BuildState {
   jobId?: string;
   done?: string[];
+  /** Where the author can preview their finished site. */
+  previewUrl?: string;
   warnings?: string[];
 }
 
@@ -90,11 +92,17 @@ export const ghlCalls = pgTable(
 );
 
 /** Payment (checkout) link per GHL SaaS plan. GHL's API does not expose these, so we store them. */
-export const planLinks = pgTable("plan_links", {
-  planId: text("plan_id").primaryKey(),
-  paymentUrl: text("payment_url").notNull(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-});
+export const planLinks = pgTable(
+  "plan_links",
+  {
+    planId: text("plan_id").notNull(),
+    /** "month" | "year" (GHL billing interval). */
+    interval: text("interval").notNull().default("month"),
+    paymentUrl: text("payment_url").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.planId, table.interval] })],
+);
 
 /** Our GHL app's agency tokens (encrypted, see ghl/oauth.ts). One row, id = 'agency'. */
 export const ghlOauth = pgTable("ghl_oauth", {

@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import formbody from "@fastify/formbody";
+import multipart from "@fastify/multipart";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import type { AppContext } from "./context.ts";
 import { JOBS } from "./context.ts";
@@ -15,7 +16,8 @@ import {
   type HtmlResult,
 } from "./flows/lifecycle.ts";
 import { parseOnboarding } from "./flows/onboarding.ts";
-import { getPlans, setPlanLink } from "./flows/plans.ts";
+import { deletePlanLink, getPlans, setPlanLink } from "./flows/plans.ts";
+import { buildStatus, handleSignup, signupSchema, type UploadedFile } from "./flows/signup.ts";
 import { recordEvent } from "./db/authors.ts";
 import { connectedPage, oauthErrorPage } from "./pages.ts";
 
@@ -37,6 +39,7 @@ function keyMatches(expected: string, given: unknown): boolean {
 export async function buildApp(app: AppContext): Promise<FastifyInstance> {
   const server = Fastify({ logger: false, bodyLimit: 20 * 1024 * 1024 });
   await server.register(formbody);
+  await server.register(multipart, { limits: { fileSize: 10 * 1024 * 1024, files: 2, fields: 40 } });
 
   const sendHtml = (reply: FastifyReply, result: HtmlResult): FastifyReply => {
     reply.code(result.status).header("content-type", "text/html; charset=utf-8");
@@ -140,11 +143,12 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
     }
   });
 
-  // Public plan list for the pricing page: live from GHL + the saved payment link per plan.
+  // ---- Public API for the website (CORS open: no cookies, nothing secret in the responses) ----
   server.addHook("onRequest", async (request, reply) => {
-    if (!request.url.startsWith("/api/")) return;
+    if (!request.url.startsWith("/api/") && !request.url.startsWith("/admin/")) return;
     reply.header("access-control-allow-origin", "*");
-    reply.header("access-control-allow-methods", "GET, OPTIONS");
+    reply.header("access-control-allow-headers", "content-type, x-admin-key");
+    reply.header("access-control-allow-methods", "GET, POST, PUT, DELETE, OPTIONS");
     if (request.method === "OPTIONS") return reply.code(204).send();
     return undefined;
   });
@@ -160,14 +164,103 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
     }
   });
 
-  // Save a plan's payment link (GHL's API does not expose it). Admin only.
+  // ISBN -> book details, to pre-fill the form.
+  const isbnHits = new Map<string, { count: number; reset: number }>();
+  server.get("/api/isbn/:isbn", async (request, reply) => {
+    const ip = request.ip;
+    const now = Date.now();
+    const hit = isbnHits.get(ip);
+    if (!hit || hit.reset < now) isbnHits.set(ip, { count: 1, reset: now + 60_000 });
+    else if (++hit.count > 20) return reply.code(429).send({ error: "slow down" });
+    const isbn = String((request.params as Params)["isbn"] ?? "");
+    try {
+      return await reply.header("cache-control", "public, max-age=3600").send(await app.books.details(isbn));
+    } catch (error) {
+      app.log.error({ message: String(error) }, "isbn lookup failed");
+      return reply.code(502).send({ error: "lookup unavailable" });
+    }
+  });
+
+  // The get-started form (JSON, or multipart when a photo / cover image is attached).
+  const signupHits = new Map<string, { count: number; reset: number }>();
+  server.post("/api/get-started", async (request, reply) => {
+    const ip = request.ip;
+    const now = Date.now();
+    const hit = signupHits.get(ip);
+    if (!hit || hit.reset < now) signupHits.set(ip, { count: 1, reset: now + 3_600_000 });
+    else if (++hit.count > 15) return reply.code(429).send({ error: "too many submissions, try again later" });
+
+    const fields: Record<string, unknown> = {};
+    const files: { photo?: UploadedFile; cover?: UploadedFile } = {};
+    try {
+      if (request.isMultipart()) {
+        for await (const part of request.parts()) {
+          if (part.type === "file") {
+            const data = await part.toBuffer();
+            if (part.fieldname === "photo" || part.fieldname === "cover") {
+              files[part.fieldname] = { data, fileName: part.filename, contentType: part.mimetype };
+            }
+          } else {
+            fields[part.fieldname] = part.value;
+          }
+        }
+      } else {
+        Object.assign(fields, params(request));
+      }
+    } catch (error) {
+      return reply.code(400).send({ error: "could not read the form", detail: error instanceof Error ? error.message : String(error) });
+    }
+
+    const parsed = signupSchema.safeParse(fields);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: "invalid form", fields: parsed.error.issues.map((issue) => issue.path.join(".")) });
+    }
+    try {
+      return await reply.send({ ok: true, ...(await handleSignup(app, parsed.data, files)) });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      app.log.error({ message, route: "get-started" }, "signup failed");
+      return reply.code(503).send({ error: "We could not save your details right now. Please try again in a minute." });
+    }
+  });
+
+  // Build progress for the "your site is being built" page.
+  server.get("/api/build-status", async (request, reply) => {
+    const query = request.query as Params;
+    const email = typeof query["email"] === "string" ? query["email"] : "";
+    const token = typeof query["t"] === "string" ? query["t"] : undefined;
+    return reply.header("cache-control", "no-store").send(await buildStatus(app, email, token));
+  });
+
+  // ---- Admin (needs ADMIN_KEY): payment links per plan and billing period ----
+  server.get("/admin/plans", async (request, reply) => {
+    if (!isAdmin(request)) return reply.code(401).send({ error: "unauthorized" });
+    try {
+      return await reply.header("cache-control", "no-store").send({ plans: await getPlans(app) });
+    } catch {
+      return reply.code(502).send({ error: "plans unavailable" });
+    }
+  });
+
+  const INTERVALS = new Set(["month", "year"]);
   server.put("/admin/plan-links/:planId", async (request, reply) => {
     if (!isAdmin(request)) return reply.code(401).send({ error: "unauthorized" });
     const planId = (request.params as Params)["planId"];
-    const url = params(request)["paymentUrl"];
+    const data = params(request);
+    const url = data["paymentUrl"];
+    const interval = typeof data["interval"] === "string" ? data["interval"] : "month";
     if (typeof planId !== "string" || !/^[A-Za-z0-9_-]{6,64}$/.test(planId)) return reply.code(400).send({ error: "bad plan id" });
+    if (!INTERVALS.has(interval)) return reply.code(400).send({ error: "interval must be month or year" });
     if (typeof url !== "string" || !/^https:\/\//.test(url) || url.length > 2000) return reply.code(400).send({ error: "paymentUrl must be an https URL" });
-    await setPlanLink(app, planId, url);
+    await setPlanLink(app, planId, interval, url);
+    return reply.send({ ok: true });
+  });
+
+  server.delete("/admin/plan-links/:planId/:interval", async (request, reply) => {
+    if (!isAdmin(request)) return reply.code(401).send({ error: "unauthorized" });
+    const { planId, interval } = request.params as { planId: string; interval: string };
+    if (!INTERVALS.has(interval)) return reply.code(400).send({ error: "interval must be month or year" });
+    await deletePlanLink(app, planId, interval);
     return reply.send({ ok: true });
   });
 

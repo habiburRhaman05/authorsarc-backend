@@ -202,6 +202,7 @@ export async function runTrialBuild(app: AppContext, jobId: string, input: Onboa
     const link = pageIds?.[0]
       ? `https://sites.leadconnectorhq.com/preview/${pageIds[0]}`
       : accountUrl(app.config.PUBLIC_BASE_URL, email, app.config.LINK_SECRET);
+    state.previewUrl = link;
     await app.ghl.updateContact(input.contactId, { companyName: link }, ctx);
   });
 

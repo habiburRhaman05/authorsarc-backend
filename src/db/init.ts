@@ -35,10 +35,21 @@ const STATEMENTS = [
   )`,
   `create index if not exists ghl_calls_at_idx on ghl_calls (at)`,
   `create table if not exists plan_links (
-    plan_id text primary key,
+    plan_id text not null,
+    interval text not null default 'month',
     payment_url text not null,
-    updated_at timestamptz not null default now()
+    updated_at timestamptz not null default now(),
+    primary key (plan_id, interval)
   )`,
+  // Upgrade an older single-link table (plan_id was the whole key).
+  `alter table plan_links add column if not exists interval text not null default 'month'`,
+  `do $$ begin
+    if (select count(*) from information_schema.key_column_usage
+        where table_schema = current_schema() and table_name = 'plan_links' and constraint_name = 'plan_links_pkey') = 1 then
+      alter table plan_links drop constraint plan_links_pkey;
+      alter table plan_links add primary key (plan_id, interval);
+    end if;
+  end $$`,
   `create table if not exists ghl_oauth (
     id text primary key,
     company_id text not null,

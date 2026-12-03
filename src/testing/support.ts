@@ -157,7 +157,10 @@ export const EMPTY_FACTS: BookFacts = {
 };
 
 export function fakeBooks(facts: BookFacts = EMPTY_FACTS): BookService {
-  return { lookup: async () => facts };
+  return {
+    lookup: async () => facts,
+    details: async () => ({ found: false, title: "", subtitle: "", authors: "", publisher: "", publishedDate: "", description: "", genre: "", coverUrl: "", pages: "" }),
+  };
 }
 
 export function fakeFeed(): FeedService & { sent: Array<Record<string, string>> } {

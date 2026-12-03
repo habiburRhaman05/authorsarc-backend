@@ -1,0 +1,146 @@
+import { z } from "zod";
+import type { AppContext } from "../context.ts";
+import { getAuthor } from "../db/authors.ts";
+import type { Author } from "../db/schema.ts";
+import { linkToken, normEmail, verifyLinkToken } from "../lib/links.ts";
+import { handleIntake } from "./intake.ts";
+
+const text = (max: number) => z.string().trim().max(max).default("");
+
+/** What the get-started form sends (field names match the website form). */
+export const signupSchema = z.object({
+  mode: z.enum(["published", "prepublished"]).default("published"),
+  fullName: z.string().trim().min(2).max(80),
+  email: z.string().trim().email().max(200),
+  phone: text(30),
+  bio: text(1500),
+  website: text(300),
+  facebook: text(300),
+  instagram: text(300),
+  twitter: text(300),
+  bookTitle: text(160),
+  subtitle: text(200),
+  genre: text(80),
+  publisher: text(120),
+  publicationDate: text(20),
+  expectedDate: text(20),
+  isbn: text(20),
+  amazonUrl: text(500),
+  description: text(2500),
+  style: z.enum(["classic", "creative", "minimalist", "modern", "bold", "literary", "minimal"]).default("classic"),
+  tagline: text(120),
+  extra: text(1500),
+});
+export type Signup = z.infer<typeof signupSchema>;
+
+export interface UploadedFile {
+  data: Uint8Array;
+  fileName: string;
+  contentType: string;
+}
+
+const ALLOWED_IMAGES = new Set(["image/jpeg", "image/png"]);
+
+async function upload(app: AppContext, email: string, kind: string, file: UploadedFile | undefined): Promise<string | undefined> {
+  if (!file || file.data.length === 0 || !ALLOWED_IMAGES.has(file.contentType)) return undefined;
+  try {
+    const safeName = `${kind}-${Date.now()}.${file.contentType === "image/png" ? "png" : "jpg"}`;
+    const result = await app.ghl.uploadMedia(
+      { data: file.data, fileName: safeName, name: safeName, contentType: file.contentType },
+      { flow: "signup", email },
+    );
+    return result.url;
+  } catch (error) {
+    app.log.warn({ message: String(error), kind }, "signup image upload failed (continuing without it)");
+    return undefined;
+  }
+}
+
+/** The get-started form: stores the author as "pending checkout" and returns a signed token for later status checks. */
+export async function handleSignup(
+  app: AppContext,
+  input: Signup,
+  files: { photo?: UploadedFile | undefined; cover?: UploadedFile | undefined } = {},
+): Promise<{ email: string; token: string; style: string }> {
+  const email = normEmail(input.email);
+  const [photoUrl, coverUrl] = await Promise.all([upload(app, email, "photo", files.photo), upload(app, email, "cover", files.cover)]);
+
+  const result = await handleIntake(app, {
+    name: input.fullName,
+    email,
+    phone: input.phone,
+    bio: input.bio,
+    isbn: input.isbn,
+    notes: input.extra,
+    genre: input.genre,
+    book_title: input.bookTitle,
+    tagline: input.tagline,
+    x: input.twitter,
+    website: input.website,
+    facebook: input.facebook,
+    instagram: input.instagram,
+    subtitle: input.subtitle,
+    style: input.style,
+    publisher: input.publisher,
+    amazon_link: input.amazonUrl,
+    status: input.mode === "prepublished" ? "pre" : "pub",
+    description: input.description,
+    release_date: input.expectedDate,
+    pub_date: input.publicationDate,
+    photo_data: photoUrl ?? "",
+    cover_data: coverUrl ?? "",
+  });
+  if (!result.handled) throw new Error("signup was not accepted");
+  return { email, token: linkToken(email, app.config.LINK_SECRET), style: input.style };
+}
+
+export type BuildStage = "unknown" | "waiting_payment" | "building" | "ready" | "error";
+
+/** Steps of the site build, in order, with the wording shown to the author. */
+const STEPS: Array<{ key: string; label: string }> = [
+  { key: "record", label: "Payment confirmed" },
+  { key: "locate-sub-account", label: "Creating your author account" },
+  { key: "content", label: "Writing your website text" },
+  { key: "write-values", label: "Adding your book to your site" },
+  { key: "cover-3d", label: "Making your 3D book cover" },
+  { key: "preview-link", label: "Preparing your website preview" },
+  { key: "author-login", label: "Setting up your login" },
+  { key: "tag-website-ready", label: "Finishing up" },
+];
+
+export interface BuildStatus {
+  stage: BuildStage;
+  percent: number;
+  steps: Array<{ label: string; done: boolean }>;
+  /** Only returned when the caller proves they own the email (signed token). */
+  previewUrl?: string | undefined;
+}
+
+function isReady(author: Author): boolean {
+  const done = author.buildState.done ?? [];
+  if (done.includes("tag-website-ready")) return true;
+  // Authors built before this backend existed have no step list.
+  return author.status === "content_ready" && done.length === 0 && author.billingStatus !== "pending";
+}
+
+export async function buildStatus(app: AppContext, emailRaw: string, token: string | undefined): Promise<BuildStatus> {
+  const email = normEmail(emailRaw);
+  const author = email === "" ? undefined : await getAuthor(app.db, email);
+  const none = STEPS.map((step) => ({ label: step.label, done: false }));
+  if (!author) return { stage: "unknown", percent: 0, steps: none };
+
+  const owner = token !== undefined && verifyLinkToken(email, token, app.config.LINK_SECRET);
+  if (author.status === "pending_checkout") return { stage: "waiting_payment", percent: 0, steps: none };
+  if (isReady(author)) {
+    return {
+      stage: "ready",
+      percent: 100,
+      steps: STEPS.map((step) => ({ label: step.label, done: true })),
+      previewUrl: owner ? author.buildState.previewUrl : undefined,
+    };
+  }
+  const done = new Set(author.buildState.done ?? []);
+  const steps = STEPS.map((step, index) => ({ label: step.label, done: done.has(step.key) || index === 0 }));
+  const percent = Math.min(95, Math.round((steps.filter((step) => step.done).length / steps.length) * 100));
+  return { stage: author.status === "error" ? "error" : "building", percent, steps };
+}

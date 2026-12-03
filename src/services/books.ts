@@ -18,8 +18,23 @@ export interface BookFacts {
   openLibraryCover: boolean;
 }
 
+/** What the get-started form can pre-fill from an ISBN. */
+export interface BookDetails {
+  found: boolean;
+  title: string;
+  subtitle: string;
+  authors: string;
+  publisher: string;
+  publishedDate: string;
+  description: string;
+  genre: string;
+  coverUrl: string;
+  pages: string;
+}
+
 export interface BookService {
   lookup(isbn: string, title: string): Promise<BookFacts>;
+  details(isbn: string): Promise<BookDetails>;
 }
 
 const str = (value: unknown): string => {
@@ -41,6 +56,31 @@ async function getJson(fetchImpl: typeof fetch, url: string, timeoutMs: number):
 
 export function createBookService(fetchImpl: typeof fetch = fetch): BookService {
   return {
+    async details(isbnRaw) {
+      const isbn = isbnRaw.replace(/[\s-]/g, "");
+      const empty: BookDetails = { found: false, title: "", subtitle: "", authors: "", publisher: "", publishedDate: "", description: "", genre: "", coverUrl: "", pages: "" };
+      if (!/^(\d{9}[\dXx]|\d{13})$/.test(isbn)) return empty;
+      const [google, edition] = await Promise.all([
+        getJson(fetchImpl, `https://www.googleapis.com/books/v1/volumes?maxResults=1&q=isbn:${isbn}`, 15_000),
+        getJson(fetchImpl, `https://openlibrary.org/isbn/${isbn}.json`, 15_000),
+      ]);
+      const info = google?.items?.[0]?.volumeInfo ?? {};
+      const title = str(info.title) || str(edition?.title);
+      if (title === "") return empty;
+      const thumb = str(info.imageLinks?.thumbnail).replace("http://", "https://").replace("&edge=curl", "");
+      return {
+        found: true,
+        title,
+        subtitle: str(info.subtitle) || str(edition?.subtitle),
+        authors: str(info.authors),
+        publisher: str(info.publisher) || str(edition?.publishers?.[0]),
+        publishedDate: str(info.publishedDate) || str(edition?.publish_date),
+        description: str(info.description),
+        genre: str(info.categories),
+        coverUrl: thumb || `https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg`,
+        pages: str(info.pageCount) || str(edition?.number_of_pages),
+      };
+    },
     async lookup(isbnRaw, title) {
       const isbn = isbnRaw.replaceAll("-", "").trim();
 
