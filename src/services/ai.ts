@@ -44,7 +44,7 @@ export function createAiService(
     async writeCopy(prompt) {
       if (!client && gemini) {
         try {
-          const parts = await geminiCall(config.GEMINI_TEXT_MODEL ?? "gemini-2.5-flash", [{ text: prompt }], 60_000);
+          const parts = await geminiCall(config.GEMINI_TEXT_MODEL ?? "gemini-3.5-flash-lite", [{ text: prompt }], 60_000);
           const text = parts.map((part) => part.text ?? "").join("").trim();
           return text === "" ? null : text;
         } catch {
@@ -64,7 +64,7 @@ export function createAiService(
     async makeCover3d(image) {
       if (gemini) {
         const parts = await geminiCall(
-          config.GEMINI_IMAGE_MODEL ?? "gemini-2.5-flash-image",
+          config.GEMINI_IMAGE_MODEL ?? "gemini-3.1-flash-image",
           [{ text: COVER_3D_PROMPT }, { inlineData: { data: Buffer.from(image.data).toString("base64"), mimeType: image.contentType } }],
           120_000,
         );
