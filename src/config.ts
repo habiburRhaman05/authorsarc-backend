@@ -37,6 +37,8 @@ const schema = z.object({
     .default(
       "oauth.readonly oauth.write locations.readonly locations/customValues.readonly locations/customValues.write locations/customFields.readonly locations/customFields.write contacts.readonly contacts.write medias.readonly medias.write users.readonly users.write funnels/funnel.readonly funnels/page.readonly saas/location.read saas/location.write",
     ),
+  /** Version id of the live app version (from the app's Install link). Defaults to the Client ID prefix. */
+  GHL_APP_VERSION_ID: optionalString,
   GHL_OAUTH_AUTHORIZE_URL: z.string().url().default("https://marketplace.gohighlevel.com/oauth/chooselocation"),
   /** Protects /oauth/connect and /oauth/status. */
   ADMIN_KEY: optionalString,

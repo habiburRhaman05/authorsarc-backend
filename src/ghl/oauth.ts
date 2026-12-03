@@ -29,7 +29,7 @@ export interface TokenStore {
 
 type OAuthConfig = Pick<
   Config,
-  "GHL_CLIENT_ID" | "GHL_CLIENT_SECRET" | "GHL_BASE_URL" | "GHL_COMPANY_ID" | "GHL_OAUTH_SCOPES" | "GHL_OAUTH_AUTHORIZE_URL" | "PUBLIC_BASE_URL" | "LINK_SECRET"
+  "GHL_CLIENT_ID" | "GHL_CLIENT_SECRET" | "GHL_APP_VERSION_ID" | "GHL_BASE_URL" | "GHL_COMPANY_ID" | "GHL_OAUTH_SCOPES" | "GHL_OAUTH_AUTHORIZE_URL" | "PUBLIC_BASE_URL" | "LINK_SECRET"
 >;
 
 export class GhlOAuthError extends Error {
@@ -90,7 +90,7 @@ export class GhlOAuth {
     url.searchParams.set("scope", this.#config.GHL_OAUTH_SCOPES);
     url.searchParams.set("state", state);
     // GHL's own install links carry the app (version) id: the Client ID without its "-suffix".
-    url.searchParams.set("version_id", (this.#config.GHL_CLIENT_ID as string).split("-")[0] as string);
+    url.searchParams.set("version_id", this.#config.GHL_APP_VERSION_ID ?? ((this.#config.GHL_CLIENT_ID as string).split("-")[0] as string));
     return url.toString();
   }
 
