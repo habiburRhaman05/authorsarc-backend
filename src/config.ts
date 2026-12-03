@@ -54,6 +54,10 @@ const schema = z.object({
   FEED_URL: optionalString,
   FEED_SECRET: optionalString,
 
+  /** Google Gemini: used for the 3D cover (and website text when no OpenAI key). Optional. */
+  GEMINI_API_KEY: optionalString,
+  GEMINI_IMAGE_MODEL: z.string().default("gemini-2.5-flash-image"),
+  GEMINI_TEXT_MODEL: z.string().default("gemini-2.5-flash"),
   OPENAI_API_KEY: optionalString,
   OPENAI_TEXT_MODEL: z.string().default("gpt-6-luna"),
   OPENAI_IMAGE_MODEL: z.string().default("gpt-image-2.5-sunburst"),
