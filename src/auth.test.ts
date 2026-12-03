@@ -1,0 +1,157 @@
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+import { buildApp } from "./app.ts";
+import { issueSetupToken } from "./auth/auth.ts";
+import { updateAuthor } from "./db/authors.ts";
+import { getAuthor } from "./db/authors.ts";
+import { amazonCover } from "./services/books.ts";
+import { createTestApp, hasDatabase, type TestApp } from "./testing/support.ts";
+
+const skip = hasDatabase ? false : "DATABASE_URL is not set";
+const PASSWORD = "correct horse 42";
+
+describe("amazon cover", () => {
+  it("turns an ISBN-13 into Amazon's ISBN-10 image link", () => {
+    assert.equal(amazonCover("9780143127741"), "https://m.media-amazon.com/images/P/0143127748.01.LZZZZZZZ.jpg");
+    assert.equal(amazonCover("123"), "");
+  });
+});
+
+describe("logins, author dashboard and owner panel", { skip }, () => {
+  let t: TestApp;
+  let server: Awaited<ReturnType<typeof buildApp>>;
+  const json = { "content-type": "application/json" };
+  const auth = (token: string) => ({ authorization: `Bearer ${token}` });
+  const signup = (email: string) =>
+    server.inject({
+      method: "POST",
+      url: "/api/get-started",
+      headers: json,
+      payload: { fullName: "Ann Author", email, bookTitle: "First Book", isbn: "9780143127741", style: "modern", bio: "b".repeat(50), phone: "+1 555 000 1111" },
+    });
+
+  before(async () => {
+    t = await createTestApp({ config: { ADMIN_KEY: "admin-key-for-tests-123456", FRONTEND_URL: "https://site.example.com" } });
+    server = await buildApp(t.app);
+  });
+  after(async () => {
+    await server.close();
+    await t.cleanup();
+  });
+
+  let authorToken = "";
+
+  it("sign-up keeps the whole form and the first book; the newest sign-up token wins", async () => {
+    const first = (await signup("ann@example.com")).json() as { token: string };
+    const second = (await signup("ann@example.com")).json() as { token: string };
+    assert.notEqual(first.token, second.token);
+    const author = await getAuthor(t.app.db, "ann@example.com");
+    assert.equal(author?.signup?.["phone"], "+1 555 000 1111");
+
+    const old = await server.inject({ method: "POST", url: "/api/auth/set-password", headers: json, payload: { email: "ann@example.com", token: first.token, password: PASSWORD } });
+    assert.equal(old.statusCode, 400);
+    const weak = await server.inject({ method: "POST", url: "/api/auth/set-password", headers: json, payload: { email: "ann@example.com", token: second.token, password: "short" } });
+    assert.equal(weak.statusCode, 400);
+    const ok = await server.inject({ method: "POST", url: "/api/auth/set-password", headers: json, payload: { email: "ann@example.com", token: second.token, password: PASSWORD } });
+    assert.equal(ok.statusCode, 200);
+    authorToken = (ok.json() as { token: string }).token;
+    // The token is single-use.
+    const again = await server.inject({ method: "POST", url: "/api/auth/set-password", headers: json, payload: { email: "ann@example.com", token: second.token, password: PASSWORD } });
+    assert.equal(again.statusCode, 400);
+  });
+
+  it("an email with a login cannot be signed up again (no take-over)", async () => {
+    assert.equal((await signup("ann@example.com")).statusCode, 409);
+  });
+
+  it("login checks the password and locks after repeated failures", async () => {
+    const bad = await server.inject({ method: "POST", url: "/api/auth/login", headers: json, payload: { email: "ann@example.com", password: "wrong password 1" } });
+    assert.equal(bad.statusCode, 401);
+    const good = await server.inject({ method: "POST", url: "/api/auth/login", headers: json, payload: { email: "ANN@example.com", password: PASSWORD } });
+    assert.equal(good.statusCode, 200);
+    assert.equal((good.json() as any).user.role, "author");
+
+    await signup("lock@example.com");
+    for (let i = 0; i < 5; i++) {
+      await server.inject({ method: "POST", url: "/api/auth/login", headers: json, payload: { email: "lock@example.com", password: "nope nope 1" } });
+    }
+    const locked = await server.inject({ method: "POST", url: "/api/auth/login", headers: json, payload: { email: "lock@example.com", password: "nope nope 1" } });
+    assert.equal(locked.statusCode, 429);
+  });
+
+  it("author dashboard only serves the signed-in author's own data", async () => {
+    assert.equal((await server.inject({ method: "GET", url: "/api/me/overview" })).statusCode, 401);
+    const overview = await server.inject({ method: "GET", url: "/api/me/overview", headers: auth(authorToken) });
+    assert.equal(overview.statusCode, 200);
+    const body = overview.json() as any;
+    assert.equal(body.profile.email, "ann@example.com");
+    assert.equal(body.books.length, 1);
+    assert.equal((await server.inject({ method: "GET", url: "/api/owner/stats", headers: auth(authorToken) })).statusCode, 403);
+    assert.equal((await server.inject({ method: "GET", url: "/admin/plans", headers: auth(authorToken) })).statusCode, 401);
+  });
+
+  it("site content: waits for the sub-account, then reads and writes only allowed values", async () => {
+    assert.equal((await server.inject({ method: "GET", url: "/api/me/site", headers: auth(authorToken) })).statusCode, 409);
+    await updateAuthor(t.app.db, "ann@example.com", { locationId: "locAnn123" });
+    const read = await server.inject({ method: "GET", url: "/api/me/site", headers: auth(authorToken) });
+    assert.equal(read.statusCode, 200);
+    t.ghl.calls.length = 0;
+    const save = await server.inject({
+      method: "PUT",
+      url: "/api/me/site",
+      headers: auth(authorToken),
+      payload: { values: { "Book Title": "New Title", "Site Active": "0" } },
+    });
+    assert.equal(save.statusCode, 200);
+    assert.deepEqual((save.json() as any).written, ["Book Title"]);
+    assert.ok(t.ghl.calls.every((c) => c.args[0] === "locAnn123" || c.op !== "updateCustomValue"));
+  });
+
+  it("books CRUD is limited to the author's own books", async () => {
+    const created = await server.inject({ method: "POST", url: "/api/me/books", headers: auth(authorToken), payload: { title: "Second", status: "draft" } });
+    assert.equal(created.statusCode, 201);
+    const id = (created.json() as any).book.id as number;
+    const bad = await server.inject({ method: "POST", url: "/api/me/books", headers: auth(authorToken), payload: { title: "X", amazonUrl: "javascript:alert(1)" } });
+    assert.equal(bad.statusCode, 400);
+    const updated = await server.inject({ method: "PUT", url: `/api/me/books/${id}`, headers: auth(authorToken), payload: { title: "Second (2nd ed.)", status: "published" } });
+    assert.equal((updated.json() as any).book.title, "Second (2nd ed.)");
+
+    // Another author cannot touch it.
+    const otherToken = await issueSetupToken(t.app.db, "lock@example.com", { role: "author", now: t.app.now() });
+    const other = (await server.inject({ method: "POST", url: "/api/auth/set-password", headers: json, payload: { email: "lock@example.com", token: otherToken, password: PASSWORD } })).json() as any;
+    assert.equal((await server.inject({ method: "DELETE", url: `/api/me/books/${id}`, headers: auth(other.token) })).statusCode, 404);
+    assert.equal((await server.inject({ method: "DELETE", url: `/api/me/books/${id}`, headers: auth(authorToken) })).statusCode, 200);
+  });
+
+  it("owner panel: stats, author list/detail, login links, disabling a login", async () => {
+    const setup = await issueSetupToken(t.app.db, "owner@example.com", { role: "owner", now: t.app.now() });
+    const owner = (await server.inject({ method: "POST", url: "/api/auth/set-password", headers: json, payload: { email: "owner@example.com", token: setup, password: PASSWORD } })).json() as any;
+    assert.equal(owner.user.role, "owner");
+    const ownerAuth = auth(owner.token);
+
+    assert.equal((await server.inject({ method: "GET", url: "/api/me/overview", headers: ownerAuth })).statusCode, 403);
+    const stats = (await server.inject({ method: "GET", url: "/api/owner/stats", headers: ownerAuth })).json() as any;
+    assert.ok(stats.total >= 2);
+    const list = (await server.inject({ method: "GET", url: "/api/owner/authors?q=ann%40", headers: ownerAuth })).json() as any;
+    assert.equal(list.authors[0].email, "ann@example.com");
+    assert.equal(list.authors[0].hasLogin, true);
+    const detail = (await server.inject({ method: "GET", url: "/api/owner/authors/ann@example.com", headers: ownerAuth })).json() as any;
+    assert.equal(detail.author.aiText, undefined);
+    assert.equal(detail.login.hasPassword, true);
+
+    const link = (await server.inject({ method: "POST", url: "/api/owner/authors/ann@example.com/login-link", headers: ownerAuth })).json() as any;
+    assert.match(link.url, /^https:\/\/site\.example\.com\/set-password\?email=ann%40example\.com&t=/);
+
+    await server.inject({ method: "POST", url: "/api/owner/authors/ann@example.com/login", headers: ownerAuth, payload: { disabled: true } });
+    assert.equal((await server.inject({ method: "GET", url: "/api/me/overview", headers: auth(authorToken) })).statusCode, 401);
+
+    assert.equal((await server.inject({ method: "GET", url: "/admin/plans", headers: ownerAuth })).statusCode, 200);
+  });
+
+  it("logout ends the session", async () => {
+    const login = (await server.inject({ method: "POST", url: "/api/auth/login", headers: json, payload: { email: "owner@example.com", password: PASSWORD } })).json() as any;
+    assert.equal((await server.inject({ method: "GET", url: "/api/auth/me", headers: auth(login.token) })).statusCode, 200);
+    await server.inject({ method: "POST", url: "/api/auth/logout", headers: auth(login.token) });
+    assert.equal((await server.inject({ method: "GET", url: "/api/auth/me", headers: auth(login.token) })).statusCode, 401);
+  });
+});

@@ -17,8 +17,8 @@ import {
 } from "./flows/lifecycle.ts";
 import { parseOnboarding } from "./flows/onboarding.ts";
 import { deletePlanLink, getPlans, setPlanLink } from "./flows/plans.ts";
-import { buildStatus, handleSignup, signupSchema, type UploadedFile } from "./flows/signup.ts";
-import { getSiteValues, saveSiteValues, SiteEditorError } from "./flows/siteEditor.ts";
+import { buildStatus, handleSignup, SignupConflict, signupSchema, type UploadedFile } from "./flows/signup.ts";
+import { adminAllowed, registerDashboardRoutes } from "./routes/dashboard.ts";
 import { recordEvent } from "./db/authors.ts";
 import { connectedPage, oauthErrorPage } from "./pages.ts";
 
@@ -144,11 +144,17 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
     }
   });
 
+  const allowedOrigins = (app.config.CORS_ORIGINS ?? "").split(",").map((o) => o.trim().replace(/\/$/, "")).filter(Boolean);
+
   // ---- Public API for the website (CORS open: no cookies, nothing secret in the responses) ----
   server.addHook("onRequest", async (request, reply) => {
     if (!request.url.startsWith("/api/") && !request.url.startsWith("/admin/")) return;
-    reply.header("access-control-allow-origin", "*");
-    reply.header("access-control-allow-headers", "content-type, x-admin-key");
+    // Bearer tokens (no cookies), so "*" is safe; CORS_ORIGINS narrows it to the website when set.
+    const origin = request.headers.origin;
+    if (allowedOrigins.length === 0) reply.header("access-control-allow-origin", "*");
+    else if (typeof origin === "string" && allowedOrigins.includes(origin)) reply.header("access-control-allow-origin", origin).header("vary", "origin");
+    reply.header("access-control-allow-headers", "content-type, x-admin-key, authorization");
+    reply.header("access-control-max-age", "600");
     reply.header("access-control-allow-methods", "GET, POST, PUT, DELETE, OPTIONS");
     if (request.method === "OPTIONS") return reply.code(204).send();
     return undefined;
@@ -219,6 +225,7 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
     try {
       return await reply.send({ ok: true, ...(await handleSignup(app, parsed.data, files)) });
     } catch (error) {
+      if (error instanceof SignupConflict) return reply.code(409).send({ error: error.message });
       const message = error instanceof Error ? error.message : String(error);
       app.log.error({ message, route: "get-started" }, "signup failed");
       return reply.code(503).send({ error: "We could not save your details right now. Please try again in a minute." });
@@ -233,38 +240,9 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
     return reply.header("cache-control", "no-store").send(await buildStatus(app, email, token));
   });
 
-  // Site editor: the author reads / changes the custom values of their own sub-account (signed token).
-  const editorFail = (reply: FastifyReply, error: unknown) => {
-    if (error instanceof SiteEditorError) return reply.code(error.status).send({ error: error.message });
-    app.log.error({ message: String(error), route: "site" }, "site editor failed");
-    return reply.code(503).send({ error: "We could not reach your website right now. Please try again in a minute." });
-  };
-  server.get("/api/site", async (request, reply) => {
-    const query = request.query as Params;
-    try {
-      const email = typeof query["email"] === "string" ? query["email"] : "";
-      const token = typeof query["t"] === "string" ? query["t"] : undefined;
-      return await reply.header("cache-control", "no-store").send(await getSiteValues(app, email, token));
-    } catch (error) {
-      return editorFail(reply, error);
-    }
-  });
-  server.put("/api/site", async (request, reply) => {
-    const body = (request.body ?? {}) as Record<string, unknown>;
-    const values = body["values"];
-    if (typeof values !== "object" || values === null) return reply.code(400).send({ error: "values missing" });
-    try {
-      const email = typeof body["email"] === "string" ? body["email"] : "";
-      const token = typeof body["t"] === "string" ? body["t"] : undefined;
-      return await reply.send({ ok: true, ...(await saveSiteValues(app, email, token, values as Record<string, unknown>)) });
-    } catch (error) {
-      return editorFail(reply, error);
-    }
-  });
-
   // ---- Admin (needs ADMIN_KEY): payment links per plan and billing period ----
   server.get("/admin/plans", async (request, reply) => {
-    if (!isAdmin(request)) return reply.code(401).send({ error: "unauthorized" });
+    if (!(await adminAllowed(app, request, isAdmin))) return reply.code(401).send({ error: "unauthorized" });
     try {
       return await reply.header("cache-control", "no-store").send({ plans: await getPlans(app) });
     } catch {
@@ -274,7 +252,7 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
 
   const INTERVALS = new Set(["month", "year"]);
   server.put("/admin/plan-links/:planId", async (request, reply) => {
-    if (!isAdmin(request)) return reply.code(401).send({ error: "unauthorized" });
+    if (!(await adminAllowed(app, request, isAdmin))) return reply.code(401).send({ error: "unauthorized" });
     const planId = (request.params as Params)["planId"];
     const data = params(request);
     // Accepts a full link or just the GHL payment-link id.
@@ -291,12 +269,14 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
   });
 
   server.delete("/admin/plan-links/:planId/:interval", async (request, reply) => {
-    if (!isAdmin(request)) return reply.code(401).send({ error: "unauthorized" });
+    if (!(await adminAllowed(app, request, isAdmin))) return reply.code(401).send({ error: "unauthorized" });
     const { planId, interval } = request.params as { planId: string; interval: string };
     if (!INTERVALS.has(interval)) return reply.code(400).send({ error: "interval must be month or year" });
     await deletePlanLink(app, planId, interval);
     return reply.send({ ok: true });
   });
+
+  registerDashboardRoutes(server, app);
 
   // Author-facing pages (signed links).
   server.get("/account", async (request, reply) => sendHtml(reply, await accountView(app, params(request))));

@@ -65,6 +65,7 @@ const RULES: readonly Rule[] = [
   { method: "GET", pattern: /^\/locations\/search$/, write: false },
   { method: "GET", pattern: new RegExp(`^/locations/${ID}$`), write: false },
   { method: "GET", pattern: new RegExp(`^/contacts/${ID}$`), write: false },
+  { method: "POST", pattern: /^\/contacts\/search$/, write: false },
   { method: "POST", pattern: /^\/contacts\/upsert$/, write: true },
   { method: "POST", pattern: new RegExp(`^/contacts/${ID}/tags$`), write: true },
   { method: "PUT", pattern: new RegExp(`^/contacts/${ID}$`), write: true },

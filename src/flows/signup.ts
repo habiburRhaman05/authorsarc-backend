@@ -1,8 +1,10 @@
 import { z } from "zod";
 import type { AppContext } from "../context.ts";
-import { getAuthor } from "../db/authors.ts";
-import type { Author } from "../db/schema.ts";
-import { linkToken, normEmail, verifyLinkToken } from "../lib/links.ts";
+import { eq } from "drizzle-orm";
+import { findUser, issueSetupToken, setupTokenValid } from "../auth/auth.ts";
+import { getAuthor, updateAuthor } from "../db/authors.ts";
+import { books, type Author } from "../db/schema.ts";
+import { normEmail } from "../lib/links.ts";
 import { handleIntake } from "./intake.ts";
 
 const text = (max: number) => z.string().trim().max(max).default("");
@@ -56,13 +58,26 @@ async function upload(app: AppContext, email: string, kind: string, file: Upload
   }
 }
 
-/** The get-started form: stores the author as "pending checkout" and returns a signed token for later status checks. */
+export class SignupConflict extends Error {}
+
+/**
+ * The get-started form: stores the author as "pending checkout" (all fields kept), adds their first
+ * book, and returns a one-time setup token (build progress + choosing a password).
+ * An email that already has a paid account or a login cannot be signed up again (no take-over).
+ */
 export async function handleSignup(
   app: AppContext,
   input: Signup,
   files: { photo?: UploadedFile | undefined; cover?: UploadedFile | undefined } = {},
 ): Promise<{ email: string; token: string; style: string }> {
   const email = normEmail(input.email);
+  const [existingUser, existingAuthor] = await Promise.all([findUser(app.db, email), getAuthor(app.db, email)]);
+  if (existingUser?.passwordHash || existingUser?.role === "owner") {
+    throw new SignupConflict("An account already exists for this email. Please log in.");
+  }
+  if (existingAuthor && existingAuthor.status !== "pending_checkout") {
+    throw new SignupConflict("This email is already signed up. Please log in, or contact support for a new login link.");
+  }
   const [photoUrl, coverUrl] = await Promise.all([upload(app, email, "photo", files.photo), upload(app, email, "cover", files.cover)]);
 
   const result = await handleIntake(app, {
@@ -91,7 +106,26 @@ export async function handleSignup(
     cover_data: coverUrl ?? "",
   });
   if (!result.handled) throw new Error("signup was not accepted");
-  return { email, token: linkToken(email, app.config.LINK_SECRET), style: input.style };
+
+  await updateAuthor(app.db, email, { signup: { ...input, email, photoUrl: photoUrl ?? "", coverUrl: coverUrl ?? "", submittedAt: app.now().toISOString() } });
+  const title = input.bookTitle.trim();
+  await app.db.delete(books).where(eq(books.authorEmail, email));
+  if (title !== "") {
+    await app.db.insert(books).values({
+      authorEmail: email,
+      title,
+      subtitle: input.subtitle || null,
+      isbn: input.isbn || null,
+      amazonUrl: input.amazonUrl || null,
+      coverUrl: coverUrl ?? null,
+      description: input.description || null,
+      genre: input.genre || null,
+      status: input.mode === "prepublished" ? "preorder" : "published",
+      releaseDate: (input.mode === "prepublished" ? input.expectedDate : input.publicationDate) || null,
+    });
+  }
+  const token = await issueSetupToken(app.db, email, { role: "author", name: input.fullName, now: app.now() });
+  return { email, token, style: input.style };
 }
 
 export type BuildStage = "unknown" | "waiting_payment" | "building" | "ready" | "error";
@@ -123,13 +157,18 @@ function isReady(author: Author): boolean {
   return author.status === "content_ready" && done.length === 0 && author.billingStatus !== "pending";
 }
 
-export async function buildStatus(app: AppContext, emailRaw: string, token: string | undefined): Promise<BuildStatus> {
+export async function buildStatus(
+  app: AppContext,
+  emailRaw: string,
+  token: string | undefined,
+  options: { sessionEmail?: string | undefined } = {},
+): Promise<BuildStatus & { hasPassword?: boolean }> {
   const email = normEmail(emailRaw);
   const author = email === "" ? undefined : await getAuthor(app.db, email);
   const none = STEPS.map((step) => ({ label: step.label, done: false }));
   if (!author) return { stage: "unknown", percent: 0, steps: none };
 
-  const owner = token !== undefined && verifyLinkToken(email, token, app.config.LINK_SECRET);
+  const owner = setupTokenValid(await findUser(app.db, email), token, app.now()) || options.sessionEmail === email;
   if (author.status === "pending_checkout") return { stage: "waiting_payment", percent: 0, steps: none };
   if (isReady(author)) {
     return {

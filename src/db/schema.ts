@@ -1,4 +1,4 @@
-import { bigserial, boolean, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
+import { bigint, bigserial, boolean, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
 
 /** One row per author. Replaces the Make data store "authors" (key = lower-cased email). */
 export const authors = pgTable(
@@ -40,6 +40,8 @@ export const authors = pgTable(
     cancelledAt: date("cancelled_at", { mode: "string" }),
     /** Which build steps already finished, so a retried build resumes instead of restarting. */
     buildState: jsonb("build_state").$type<BuildState>().notNull().default({}),
+    /** Everything the author typed into the get-started form (no files), as submitted. */
+    signup: jsonb("signup").$type<Record<string, unknown>>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -114,3 +116,58 @@ export const ghlOauth = pgTable("ghl_oauth", {
   scopes: text("scopes"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** Dashboard logins. role = "owner" (admin panel) or "author" (their own site only). */
+export const users = pgTable("users", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  email: text("email").notNull().unique(),
+  role: text("role").notNull().default("author"),
+  name: text("name"),
+  /** scrypt hash ("scrypt$salt$hash"); null until the author sets a password. */
+  passwordHash: text("password_hash"),
+  /** sha256 of the one-time setup / reset token (sign-up or owner-issued reset). */
+  setupTokenHash: text("setup_token_hash"),
+  setupExpiresAt: timestamp("setup_expires_at", { withTimezone: true }),
+  disabled: boolean("disabled").notNull().default(false),
+  failedLogins: integer("failed_logins").notNull().default(0),
+  lockedUntil: timestamp("locked_until", { withTimezone: true }),
+  lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+export type User = typeof users.$inferSelect;
+
+/** Login sessions. Only the sha256 of the bearer token is stored. */
+export const sessions = pgTable(
+  "sessions",
+  {
+    tokenHash: text("token_hash").primaryKey(),
+    userId: bigint("user_id", { mode: "number" }).notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("sessions_user_idx").on(table.userId)],
+);
+
+/** The author's catalog (dashboard "Books"). The first book comes from the get-started form. */
+export const books = pgTable(
+  "books",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    authorEmail: text("author_email").notNull(),
+    title: text("title").notNull(),
+    subtitle: text("subtitle"),
+    isbn: text("isbn"),
+    amazonUrl: text("amazon_url"),
+    coverUrl: text("cover_url"),
+    description: text("description"),
+    genre: text("genre"),
+    /** published | preorder | draft */
+    status: text("status").notNull().default("published"),
+    releaseDate: text("release_date"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("books_author_idx").on(table.authorEmail, table.sortOrder)],
+);
+export type Book = typeof books.$inferSelect;

@@ -42,6 +42,10 @@ const schema = z.object({
   GHL_OAUTH_AUTHORIZE_URL: z.string().url().default("https://marketplace.gohighlevel.com/oauth/chooselocation"),
   /** Protects /oauth/connect and /oauth/status. */
   ADMIN_KEY: optionalString,
+  /** The website (Vercel). Used for login links sent to authors. */
+  FRONTEND_URL: z.string().url().default("https://authorsarc.com"),
+  /** Comma-separated website origins allowed to call /api (empty = any). */
+  CORS_ORIGINS: optionalString,
 
   /** Optional shared key GHL/forms must send (?key=... or x-webhook-key header) on /hooks/* requests. */
   WEBHOOK_KEY: optionalString,

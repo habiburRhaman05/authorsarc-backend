@@ -13,6 +13,15 @@ interface FunnelList {
   funnels?: Array<{ _id?: string; id?: string }>;
 }
 
+export interface Fan {
+  id: string;
+  name: string;
+  email: string;
+  source: string;
+  dateAdded: string;
+  tags: string[];
+}
+
 export interface CustomValue {
   id: string;
   name: string;
@@ -42,6 +51,8 @@ export interface GhlPort {
   getContact(contactId: string, ctx: GhlContext): Promise<{ email: string; website: string; companyName: string; tags: string[] } | undefined>;
   updateContact(contactId: string, body: Record<string, unknown>, ctx: GhlContext): Promise<boolean>;
   listCustomValues(locationId: string, ctx: GhlContext): Promise<CustomValue[] | undefined>;
+  /** Contacts (fans) of a sub-account, newest first. */
+  listFans(locationId: string, options: { page: number; limit: number; query?: string | undefined }, ctx: GhlContext): Promise<{ fans: Fan[]; total: number }>;
   updateCustomValue(locationId: string, id: string, name: string, value: string, ctx: GhlContext): Promise<void>;
   createCustomValue(locationId: string, name: string, value: string, ctx: GhlContext): Promise<void>;
   setSiteActive(locationId: string, active: boolean, ctx: GhlContext): Promise<"updated" | "created" | "no-access">;
@@ -156,6 +167,37 @@ export class GhlApi implements GhlPort {
     });
     if (!response.ok) return undefined;
     return (response.data.customValues ?? []).map((entry) => ({ id: entry.id, name: entry.name, value: entry.value }));
+  }
+
+  async listFans(
+    locationId: string,
+    options: { page: number; limit: number; query?: string | undefined },
+    ctx: GhlContext,
+  ): Promise<{ fans: Fan[]; total: number }> {
+    const response = await this.#client.request<{ contacts?: Array<Record<string, unknown>>; total?: number }>({
+      method: "POST",
+      path: "/contacts/search",
+      body: {
+        locationId,
+        page: options.page,
+        pageLimit: options.limit,
+        ...(options.query ? { query: options.query } : {}),
+        sort: [{ field: "dateAdded", direction: "desc" }],
+      },
+      locationId,
+      ctx,
+    });
+    const str = (value: unknown): string => (typeof value === "string" ? value : "");
+    const fans = (response.data.contacts ?? []).map((c) => ({
+      id: str(c["id"]),
+      name: [str(c["firstNameLowerCase"] ?? c["firstName"]), str(c["lastNameLowerCase"] ?? c["lastName"])].join(" ").trim()
+        .replace(/\b\w/g, (m) => m.toUpperCase()) || str(c["contactName"]),
+      email: str(c["email"]),
+      source: str(c["source"]),
+      dateAdded: str(c["dateAdded"]),
+      tags: Array.isArray(c["tags"]) ? (c["tags"] as unknown[]).filter((t): t is string => typeof t === "string") : [],
+    }));
+    return { fans, total: typeof response.data.total === "number" ? response.data.total : fans.length };
   }
 
   async updateCustomValue(locationId: string, id: string, name: string, value: string, ctx: GhlContext): Promise<void> {

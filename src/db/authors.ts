@@ -13,7 +13,8 @@ export async function findAuthorByLocation(db: Db, locationId: string): Promise<
 }
 
 /** Every column back to empty, then the given values. Matches Make's "AddRecord with overwrite". */
-export function blankAuthor(): Required<AuthorValues> {
+/** The raw sign-up form (`signup`) is never blanked: it is the author's original submission. */
+export function blankAuthor(): Required<Omit<AuthorValues, "signup">> {
   return {
     name: null, contactId: null, locationId: null, status: null, billingStatus: null,
     title: null, subtitle: null, description: null, bio: null, tagline: null, genre: null,

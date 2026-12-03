@@ -107,7 +107,7 @@ describe("plans API", { skip }, () => {
     assert.equal(res.statusCode, 200);
     const body = res.json() as { ok: boolean; email: string; token: string };
     assert.equal(body.email, "jane@example.com");
-    assert.match(body.token, /^[0-9a-f]{32}$/);
+    assert.match(body.token, /^[A-Za-z0-9_-]{40,}$/);
 
     const waiting = (await server.inject({ method: "GET", url: "/api/build-status?email=jane@example.com" })).json() as any;
     assert.equal(waiting.stage, "waiting_payment");
@@ -122,30 +122,6 @@ describe("plans API", { skip }, () => {
     assert.equal(noToken.previewUrl, undefined);
     const withToken = (await server.inject({ method: "GET", url: `/api/build-status?email=jane@example.com&t=${body.token}` })).json() as any;
     assert.equal(withToken.previewUrl, "https://sites.example.com/preview/abc");
-  });
-
-  it("site editor reads and writes the author's own custom values (token required)", async () => {
-    const form = { fullName: "Ed Itor", email: "ed@example.com", bookTitle: "Ed Book", style: "classic", bio: "y".repeat(50) };
-    const { token } = (await server.inject({ method: "POST", url: "/api/get-started", headers: { "content-type": "application/json" }, payload: form })).json() as any;
-
-    const early = await server.inject({ method: "GET", url: `/api/site?email=ed@example.com&t=${token}` });
-    assert.equal(early.statusCode, 409);
-    await updateAuthor(t.app.db, "ed@example.com", { locationId: "locEd123" });
-
-    assert.equal((await server.inject({ method: "GET", url: "/api/site?email=ed@example.com&t=bad" })).statusCode, 401);
-    const read = await server.inject({ method: "GET", url: `/api/site?email=ed@example.com&t=${token}` });
-    assert.equal(read.statusCode, 200);
-    const fields = (read.json() as any).fields as Array<{ label: string }>;
-    assert.ok(fields.some((f) => f.label === "Book Title"));
-
-    t.ghl.calls.length = 0;
-    const save = await server.inject({
-      method: "PUT", url: "/api/site", headers: { "content-type": "application/json" },
-      payload: { email: "ed@example.com", t: token, values: { "Book Title": "New Title", "Not Allowed": "x" } },
-    });
-    assert.equal(save.statusCode, 200);
-    assert.deepEqual((save.json() as any).written, ["Book Title"]);
-    assert.ok(t.ghl.calls.some((c) => c.op === "updateCustomValue" && c.args.includes("New Title")));
   });
 
   it("admin can save a payment link by its id", async () => {

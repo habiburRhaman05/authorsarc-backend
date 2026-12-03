@@ -4,7 +4,7 @@ import { directDatabaseUrl, loadConfig, type Config } from "../config.ts";
 import type { AppContext, JobName, Timing } from "../context.ts";
 import { createDb } from "../db/client.ts";
 import { initDatabase } from "../db/init.ts";
-import type { CustomValue, GhlPort, RawPlan } from "../ghl/api.ts";
+import type { CustomValue, Fan, GhlPort, RawPlan } from "../ghl/api.ts";
 import { customValueLabels } from "./labels.ts";
 import type { AiService } from "../services/ai.ts";
 import type { BookFacts, BookService } from "../services/books.ts";
@@ -22,6 +22,7 @@ export interface FakeGhl extends GhlPort {
   locationPolls: number;
   /** Custom values the author's sub-account has (names). Default: the full template set. */
   customValueNames: string[];
+  fans: Fan[];
   pagesAfterPolls: number;
   pagePolls: number;
   failOn: Set<string>;
@@ -41,6 +42,7 @@ export function fakeGhl(): FakeGhl {
     locationAfterPolls: 0,
     locationPolls: 0,
     customValueNames: [...customValueLabels],
+    fans: [],
     pagesAfterPolls: 0,
     pagePolls: 0,
     failOn: new Set(),
@@ -81,6 +83,11 @@ export function fakeGhl(): FakeGhl {
       record("listCustomValues", locationId);
       maybeFail("listCustomValues");
       return fake.customValueNames.map((name, index): CustomValue => ({ id: `cv${index}`, name, value: "" }));
+    },
+    async listFans(locationId, options) {
+      record("listFans", locationId, options);
+      maybeFail("listFans");
+      return { fans: fake.fans, total: fake.fans.length };
     },
     async updateCustomValue(locationId, id, name, value) {
       record("updateCustomValue", locationId, id, name, value);

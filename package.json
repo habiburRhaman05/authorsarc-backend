@@ -15,6 +15,7 @@
     "db:import": "node --env-file=.env src/scripts/import-make-authors.ts",
     "ghl:check": "node --env-file=.env src/scripts/ghl-check.ts",
     "links:migrate": "node --env-file=.env src/scripts/migrate-contact-links.ts",
+    "owner:create": "node --env-file=.env src/scripts/create-owner.ts",
     "e2e": "node --env-file=.env src/scripts/e2e.ts",
     "smoke": "node src/scripts/smoke.ts"
   },

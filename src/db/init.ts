@@ -59,6 +59,45 @@ const STATEMENTS = [
     scopes text,
     updated_at timestamptz not null default now()
   )`,
+  `create table if not exists users (
+    id bigserial primary key,
+    email text not null unique,
+    role text not null default 'author',
+    name text,
+    password_hash text,
+    setup_token_hash text,
+    setup_expires_at timestamptz,
+    disabled boolean not null default false,
+    failed_logins integer not null default 0,
+    locked_until timestamptz,
+    last_login_at timestamptz,
+    created_at timestamptz not null default now()
+  )`,
+  `create table if not exists sessions (
+    token_hash text primary key,
+    user_id bigint not null references users(id) on delete cascade,
+    expires_at timestamptz not null,
+    created_at timestamptz not null default now()
+  )`,
+  `create index if not exists sessions_user_idx on sessions (user_id)`,
+  `alter table authors add column if not exists signup jsonb`,
+  `create table if not exists books (
+    id bigserial primary key,
+    author_email text not null,
+    title text not null,
+    subtitle text,
+    isbn text,
+    amazon_url text,
+    cover_url text,
+    description text,
+    genre text,
+    status text not null default 'published',
+    release_date text,
+    sort_order integer not null default 0,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+  )`,
+  `create index if not exists books_author_idx on books (author_email, sort_order)`,
 ];
 
 export async function initDatabase(pool: Pool): Promise<void> {

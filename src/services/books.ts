@@ -54,6 +54,19 @@ async function getJson(fetchImpl: typeof fetch, url: string, timeoutMs: number):
   }
 }
 
+/** ISBN-13 (978…) or ISBN-10 → Amazon's public large cover image URL. */
+export function amazonCover(isbn: string): string {
+  let ten = "";
+  if (/^\d{9}[\dXx]$/.test(isbn)) ten = isbn.toUpperCase();
+  else if (/^978\d{10}$/.test(isbn)) {
+    const core = isbn.slice(3, 12);
+    const sum = [...core].reduce((acc, digit, index) => acc + Number(digit) * (10 - index), 0);
+    const check = (11 - (sum % 11)) % 11;
+    ten = core + (check === 10 ? "X" : String(check));
+  }
+  return ten ? `https://m.media-amazon.com/images/P/${ten}.01.LZZZZZZZ.jpg` : "";
+}
+
 export function createBookService(fetchImpl: typeof fetch = fetch): BookService {
   return {
     async details(isbnRaw) {
@@ -77,7 +90,8 @@ export function createBookService(fetchImpl: typeof fetch = fetch): BookService 
         publishedDate: str(info.publishedDate) || str(edition?.publish_date),
         description: str(info.description),
         genre: str(info.categories),
-        coverUrl: thumb || `https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg`,
+        // Same Amazon image pattern the Make scenarios used (needs the ISBN-10), then Open Library.
+        coverUrl: thumb || amazonCover(isbn) || `https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg`,
         pages: str(info.pageCount) || str(edition?.number_of_pages),
       };
     },
