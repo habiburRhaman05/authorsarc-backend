@@ -7,6 +7,12 @@ export async function getAuthor(db: Db, email: string): Promise<Author | undefin
   return rows[0];
 }
 
+export async function findAuthorByContact(db: Db, contactId: string): Promise<Author | undefined> {
+  if (contactId === "") return undefined;
+  const rows = await db.select().from(authors).where(eq(authors.contactId, contactId)).limit(1);
+  return rows[0];
+}
+
 export async function findAuthorByLocation(db: Db, locationId: string): Promise<Author | undefined> {
   const rows = await db.select().from(authors).where(eq(authors.locationId, locationId)).limit(1);
   return rows[0];

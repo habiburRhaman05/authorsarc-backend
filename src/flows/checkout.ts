@@ -1,5 +1,5 @@
 import { JOBS, type AppContext } from "../context.ts";
-import { getAuthor, recordEvent, updateAuthor } from "../db/authors.ts";
+import { findAuthorByContact, getAuthor, recordEvent, updateAuthor } from "../db/authors.ts";
 import { normEmail } from "../lib/links.ts";
 import { clean } from "../lib/text.ts";
 import { onboardingFromRecord } from "./onboarding.ts";
@@ -12,10 +12,23 @@ type Body = Record<string, unknown>;
  *  - anything else (with a contact)  -> tag the contact "payment-skipped" (same as Make)
  */
 export async function handleCheckout(app: AppContext, body: Body): Promise<{ started: boolean; tagged: boolean }> {
-  const email = normEmail(body["email"]);
-  if (email === "") return { started: false, tagged: false };
+  const nested = (key: string): unknown => {
+    const c = body["contact"];
+    return c !== null && typeof c === "object" ? (c as Body)[key] : undefined;
+  };
+  const contactId = clean(body["contact_id"] ?? body["contactId"] ?? nested("id"));
+  let email = normEmail(body["email"] ?? nested("email"));
+  // The email on the card/order can differ from the sign-up email, so fall back to the GHL contact id.
+  let author = email === "" ? undefined : await getAuthor(app.db, email);
+  if (!author) {
+    author = await findAuthorByContact(app.db, contactId);
+    if (author) email = author.email;
+  }
+  if (email === "") {
+    await recordEvent(app.db, "unknown", "checkout_unmatched", { fields: Object.keys(body).slice(0, 40) }).catch(() => {});
+    return { started: false, tagged: false };
+  }
 
-  const author = await getAuthor(app.db, email);
   const waiting = author?.status === "pending_checkout";
   let started = false;
   let tagged = false;
@@ -27,7 +40,6 @@ export async function handleCheckout(app: AppContext, body: Body): Promise<{ sta
     started = true;
   }
 
-  const contactId = clean(body["contact_id"]);
   if (contactId !== "" && !waiting) {
     await app.ghl.addTags(contactId, ["payment-skipped"], { flow: "checkout", email });
     await recordEvent(app.db, email, "payment_skipped", { contactId });
