@@ -73,6 +73,7 @@ const RULES: readonly Rule[] = [
   { method: "PUT", pattern: new RegExp(`^/locations/${ID}/customValues/${ID}$`), write: true },
   { method: "POST", pattern: new RegExp(`^/locations/${ID}/customValues$`), write: true },
   { method: "GET", pattern: new RegExp(`^/saas-api/public-api/agency-plans/${ID}$`), write: false },
+  { method: "GET", pattern: new RegExp(`^/saas-api/public-api/get-saas-subscription/${ID}$`), write: false },
   { method: "GET", pattern: /^\/funnels\/funnel\/list$/, write: false },
   { method: "GET", pattern: /^\/funnels\/page$/, write: false },
   { method: "POST", pattern: /^\/users\/$/, write: true, check: checkUserCreate },

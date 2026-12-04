@@ -82,6 +82,7 @@ const STATEMENTS = [
   `create index if not exists sessions_user_idx on sessions (user_id)`,
   `alter table authors add column if not exists signup jsonb`,
   `alter table authors add column if not exists custom_domain text`,
+  `alter table authors add column if not exists plan_interval text`,
   `alter table authors add column if not exists domain_status text`,
   `create table if not exists books (
     id bigserial primary key,

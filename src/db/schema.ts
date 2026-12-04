@@ -44,6 +44,8 @@ export const authors = pgTable(
     signup: jsonb("signup").$type<Record<string, unknown>>(),
     /** Custom domain the author asked to connect (connected by the owner in GHL). */
     customDomain: text("custom_domain"),
+    /** "month" or "year", read from the author's GHL SaaS subscription (decides the book limit). */
+    planInterval: text("plan_interval"),
     domainStatus: text("domain_status"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

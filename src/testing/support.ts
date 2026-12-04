@@ -27,6 +27,7 @@ export interface FakeGhl extends GhlPort {
   pagePolls: number;
   failOn: Set<string>;
   plans: RawPlan[];
+  subscription: { priceId: string; status: string } | undefined;
   tags(): string[];
 }
 
@@ -47,6 +48,11 @@ export function fakeGhl(): FakeGhl {
     pagePolls: 0,
     failOn: new Set(),
     plans: [],
+    subscription: undefined,
+    async getSaasSubscription(locationId) {
+      record("getSaasSubscription", locationId);
+      return fake.subscription;
+    },
     async listPlans() {
       record("listPlans");
       maybeFail("listPlans");
@@ -96,6 +102,7 @@ export function fakeGhl(): FakeGhl {
     async createCustomValue(locationId, name, value) {
       record("createCustomValue", locationId, name, value);
       maybeFail("createCustomValue");
+      fake.customValueNames.push(name);
     },
     async setSiteActive(locationId, active) {
       record("setSiteActive", locationId, active);

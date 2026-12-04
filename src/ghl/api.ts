@@ -66,6 +66,8 @@ export interface GhlPort {
     ctx: GhlContext,
   ): Promise<{ status: number; url: string | undefined; message: string | undefined }>;
   listPlans(ctx: GhlContext): Promise<RawPlan[]>;
+  /** The SaaS subscription GHL holds for a sub-account (price decides monthly/yearly). */
+  getSaasSubscription(locationId: string, ctx: GhlContext): Promise<{ priceId: string; status: string } | undefined>;
 }
 
 /** Operations the author flows need. Everything goes through the guarded client. */
@@ -87,6 +89,18 @@ export class GhlApi implements GhlPort {
       ctx,
     });
     return Array.isArray(response.data?.data) ? response.data.data : [];
+  }
+
+  async getSaasSubscription(locationId: string, ctx: GhlContext): Promise<{ priceId: string; status: string } | undefined> {
+    const response = await this.#client.request<{ data?: { priceId?: string; subscriptionStatus?: string } }>({
+      method: "GET",
+      path: `/saas-api/public-api/get-saas-subscription/${locationId}`,
+      query: { companyId: this.#companyId },
+      allowError: true,
+      ctx,
+    });
+    const data = response.ok ? response.data?.data : undefined;
+    return data?.priceId ? { priceId: data.priceId, status: data.subscriptionStatus ?? "" } : undefined;
   }
 
   get mainLocationId(): string {

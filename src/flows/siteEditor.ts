@@ -38,6 +38,7 @@ function siteOf(author: Author): string {
 /** Everything the author dashboard's first screen needs. */
 export async function authorOverview(app: AppContext, email: string) {
   const author = await authorOf(app, email);
+  const interval = await planIntervalOf(app, author);
   const [status, list] = await Promise.all([
     buildStatus(app, email, undefined, { sessionEmail: email }),
     app.db.select().from(books).where(eq(books.authorEmail, email)).orderBy(asc(books.sortOrder), asc(books.id)),
@@ -50,7 +51,8 @@ export async function authorOverview(app: AppContext, email: string) {
       tagline: author.tagline ?? "",
       style: author.template ?? "",
     },
-    billing: { status: author.billingStatus ?? "pending", trialEndsAt: author.trialEndAt, cancelledAt: author.cancelledAt, trialStartAt: author.trialStartAt },
+    billing: { status: author.billingStatus ?? "pending", trialEndsAt: author.trialEndAt, cancelledAt: author.cancelledAt, trialStartAt: author.trialStartAt, interval: interval ?? null },
+    bookLimit: bookLimitFor(interval),
     domain: { name: author.customDomain ?? "", status: author.domainStatus ?? "" },
     site: { ready: status.stage === "ready", stage: status.stage, percent: status.percent, previewUrl: status.previewUrl ?? null, hasSubAccount: Boolean(author.locationId) },
     books: list,
@@ -118,16 +120,118 @@ export const bookSchema = z.object({
   sortOrder: z.number().int().min(0).max(1000).optional(),
 });
 const MAX_BOOKS = 50;
+/** Monthly plan: up to 3 books. Yearly plan: no practical limit. */
+export const MONTHLY_BOOK_LIMIT = 3;
+
+/** "month" | "year" from the author's GHL SaaS subscription, cached on the author. Undefined if unknown. */
+export async function planIntervalOf(app: AppContext, author: Author): Promise<string | undefined> {
+  if (author.planInterval) return author.planInterval;
+  if (!author.locationId) return undefined;
+  try {
+    const ctx = { flow: "plan", email: author.email };
+    const sub = await app.ghl.getSaasSubscription(author.locationId, ctx);
+    if (!sub) return undefined;
+    const plans = await app.ghl.listPlans(ctx);
+    const interval = plans.flatMap((plan) => plan.prices ?? []).find((price) => price.id === sub.priceId)?.billingInterval;
+    if (!interval) return undefined;
+    await updateAuthor(app.db, author.email, { planInterval: interval });
+    return interval;
+  } catch (error) {
+    app.log.warn({ email: author.email, message: String(error) }, "plan interval lookup failed");
+    return undefined;
+  }
+}
+
+export const bookLimitFor = (interval: string | undefined): number => (interval === "year" ? MAX_BOOKS : MONTHLY_BOOK_LIMIT);
+
+/** Custom value names for book slot n (1-based). Map these in the GHL site templates. */
+export const bookValueNames = (n: number) => ({
+  title: `Book ${n} Title`,
+  subtitle: `Book ${n} Subtitle`,
+  description: `Book ${n} Description`,
+  coverUrl: `Book ${n} Cover Url`,
+  amazonUrl: `Book ${n} Amazon Url`,
+  isbn: `Book ${n} Isbn`,
+  genre: `Book ${n} Genre`,
+  status: `Book ${n} Status`,
+  releaseDate: `Book ${n} Release Date`,
+});
+
+const BOOKS_COUNT = "Books Count";
+
+/**
+ * Writes every book into the author's sub-account custom values ("Book 1 Title", ...), creating values
+ * that don't exist yet and clearing slots of removed books. Never throws: the book is saved in our DB either way.
+ */
+export async function syncBookValues(app: AppContext, email: string): Promise<{ written: number; error?: string }> {
+  const author = await getAuthor(app.db, email);
+  if (!author?.locationId) return { written: 0, error: "no sub-account yet" };
+  const locationId = author.locationId;
+  const ctx = { flow: "books", email };
+  try {
+    const list = await app.db.select().from(books).where(eq(books.authorEmail, email)).orderBy(asc(books.sortOrder), asc(books.id));
+    const existing = (await app.ghl.listCustomValues(locationId, ctx)) ?? [];
+    const byName = new Map(existing.map((entry) => [entry.name, entry]));
+    const previous = Number.parseInt(byName.get(BOOKS_COUNT)?.value ?? "", 10);
+    const slots = Math.max(list.length, Number.isFinite(previous) ? previous : 0);
+
+    const wanted: Array<[string, string]> = [[BOOKS_COUNT, String(list.length)]];
+    for (let i = 0; i < slots; i += 1) {
+      const book = list[i];
+      const names = bookValueNames(i + 1);
+      wanted.push(
+        [names.title, book?.title ?? ""],
+        [names.subtitle, book?.subtitle ?? ""],
+        [names.description, (book?.description ?? "").slice(0, 3000)],
+        [names.coverUrl, book?.coverUrl ?? ""],
+        [names.amazonUrl, book?.amazonUrl ?? ""],
+        [names.isbn, book?.isbn ?? ""],
+        [names.genre, book?.genre ?? ""],
+        [names.status, book ? book.status : ""],
+        [names.releaseDate, book?.releaseDate ?? ""],
+      );
+    }
+
+    let written = 0;
+    for (const [name, value] of wanted) {
+      const entry = byName.get(name);
+      if (entry) {
+        if ((entry.value ?? "") === value) continue;
+        await app.ghl.updateCustomValue(locationId, entry.id, name, value, ctx);
+      } else {
+        if (value === "" && name !== BOOKS_COUNT) continue;
+        await app.ghl.createCustomValue(locationId, name, value, ctx);
+      }
+      written += 1;
+    }
+    return { written };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    app.log.warn({ email, message }, "book custom values sync failed");
+    await recordEvent(app.db, email, "books_sync_failed", { message }).catch(() => {});
+    return { written: 0, error: message };
+  }
+}
 
 export async function createBook(app: AppContext, email: string, input: z.infer<typeof bookSchema>) {
-  await authorOf(app, email);
+  const author = await authorOf(app, email);
   const existing = await app.db.select({ id: books.id }).from(books).where(eq(books.authorEmail, email));
-  if (existing.length >= MAX_BOOKS) throw new DashboardError(400, `You can have up to ${MAX_BOOKS} books.`);
+  const interval = await planIntervalOf(app, author);
+  const limit = bookLimitFor(interval);
+  if (existing.length >= limit) {
+    throw new DashboardError(
+      403,
+      limit === MONTHLY_BOOK_LIMIT
+        ? `The monthly plan includes up to ${MONTHLY_BOOK_LIMIT} books. Switch to a yearly plan for unlimited books.`
+        : `You can have up to ${limit} books.`,
+    );
+  }
   const [row] = await app.db
     .insert(books)
     .values({ ...input, authorEmail: email, sortOrder: input.sortOrder ?? existing.length })
     .returning();
   await recordEvent(app.db, email, "book_added", { id: row?.id, title: input.title });
+  await syncBookValues(app, email);
   return row;
 }
 
@@ -138,6 +242,7 @@ export async function updateBook(app: AppContext, email: string, id: number, inp
     .where(and(eq(books.id, id), eq(books.authorEmail, email)))
     .returning();
   if (!row) throw new DashboardError(404, "Book not found.");
+  await syncBookValues(app, email);
   return row;
 }
 
@@ -145,6 +250,7 @@ export async function deleteBook(app: AppContext, email: string, id: number): Pr
   const rows = await app.db.delete(books).where(and(eq(books.id, id), eq(books.authorEmail, email))).returning({ id: books.id });
   if (rows.length === 0) throw new DashboardError(404, "Book not found.");
   await recordEvent(app.db, email, "book_deleted", { id });
+  await syncBookValues(app, email);
 }
 
 // ---- Fans (contacts in the author's own sub-account, read-only) ----

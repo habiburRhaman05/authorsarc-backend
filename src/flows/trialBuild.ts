@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { pollUntil, type AppContext } from "../context.ts";
+import { syncBookValues } from "./siteEditor.ts";
 import { getAuthor, recordEvent, replaceAuthor, updateAuthor } from "../db/authors.ts";
 import type { Author, BuildState } from "../db/schema.ts";
 import { accountUrl } from "../lib/links.ts";
@@ -197,6 +198,12 @@ export async function runTrialBuild(app: AppContext, jobId: string, input: Onboa
   });
 
   // 6. Link the contact to the site preview (or to the account page until the site page exists).
+  // Books from the dashboard/sign-up into "Book 1 Title", ... custom values (created if missing).
+  await step("book-values", { fatal: false }, async () => {
+    const result = await syncBookValues(app, email);
+    if (result.error && result.error !== "no sub-account yet") throw new Error(result.error);
+  });
+
   await step("preview-link", { fatal: false }, async () => {
     const author = await fresh();
     const locationId = author.locationId ?? "";
