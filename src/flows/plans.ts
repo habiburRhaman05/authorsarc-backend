@@ -78,9 +78,10 @@ const PRODUCT_LABELS: Record<string, string> = {
 const stripHtml = (value: string): string => value.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 
 function includesOf(plan: RawPlan): string[] {
-  const list = (plan.saasProducts ?? []).map((product) => PRODUCT_LABELS[product]).filter((label): label is string => Boolean(label));
+  const products = new Set(plan.saasProducts ?? []);
+  const list = Object.keys(PRODUCT_LABELS).filter((key) => products.has(key)).map((key) => PRODUCT_LABELS[key] as string);
   if (plan.contactLimit) list.push(`Up to ${plan.contactLimit.toLocaleString("en-US")} fans and contacts`);
-  list.push("Custom domain");
+  list.splice(1, 0, "Custom domain");
   return list;
 }
 
