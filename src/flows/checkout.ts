@@ -2,6 +2,7 @@ import { JOBS, type AppContext } from "../context.ts";
 import { findAuthorByContact, getAuthor, recordEvent, updateAuthor } from "../db/authors.ts";
 import { normEmail } from "../lib/links.ts";
 import { clean } from "../lib/text.ts";
+import { syncPlanState } from "./lifecycle.ts";
 import { onboardingFromRecord } from "./onboarding.ts";
 
 type Body = Record<string, unknown>;
@@ -44,6 +45,8 @@ export async function handleCheckout(app: AppContext, body: Body): Promise<{ sta
     await app.ghl.addTags(contactId, ["payment-skipped"], { flow: "checkout", email });
     await recordEvent(app.db, email, "payment_skipped", { contactId });
     tagged = true;
+    // An existing author paying again is usually a plan change: refresh their plan and book limit.
+    await syncPlanState(app, email);
   }
   return { started, tagged };
 }

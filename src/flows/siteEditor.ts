@@ -6,6 +6,7 @@ import { books, type Author } from "../db/schema.ts";
 import { customValueMap } from "./installValues.ts";
 import { cancelAuthor } from "./lifecycle.ts";
 import { buildStatus } from "./signup.ts";
+import { amazonCover } from "../services/books.ts";
 import { currentPlanOf, type CurrentPlan } from "./plans.ts";
 import { refreshDomainStatus } from "./domainCheck.ts";
 
@@ -217,7 +218,18 @@ export async function syncBookValues(app: AppContext, email: string): Promise<{ 
   }
 }
 
-export async function createBook(app: AppContext, email: string, input: z.infer<typeof bookSchema>) {
+const AMAZON_LINK = /^https:\/\/([a-z0-9-]+\.)*(amazon\.[a-z.]+|amzn\.[a-z]+|a\.co)\//i;
+
+/** A pre-order book that newly gets an Amazon link is live; a book with an ISBN but no cover gets Amazon's cover image. */
+function normalizeBook(input: z.infer<typeof bookSchema>, hadAmazonLink = true): z.infer<typeof bookSchema> {
+  const out = { ...input };
+  if (out.status === "preorder" && !hadAmazonLink && out.amazonUrl && AMAZON_LINK.test(out.amazonUrl)) out.status = "published";
+  if (!out.coverUrl && out.isbn) out.coverUrl = amazonCover(out.isbn.replace(/[\s-]/g, "")) || null;
+  return out;
+}
+
+export async function createBook(app: AppContext, email: string, rawInput: z.infer<typeof bookSchema>) {
+  const input = normalizeBook(rawInput);
   const author = await authorOf(app, email);
   const existing = await app.db.select({ id: books.id }).from(books).where(eq(books.authorEmail, email));
   const interval = await planIntervalOf(app, author);
@@ -239,7 +251,9 @@ export async function createBook(app: AppContext, email: string, input: z.infer<
   return row;
 }
 
-export async function updateBook(app: AppContext, email: string, id: number, input: z.infer<typeof bookSchema>) {
+export async function updateBook(app: AppContext, email: string, id: number, rawInput: z.infer<typeof bookSchema>) {
+  const [before] = await app.db.select({ amazonUrl: books.amazonUrl }).from(books).where(and(eq(books.id, id), eq(books.authorEmail, email)));
+  const input = normalizeBook(rawInput, Boolean(before?.amazonUrl));
   const [row] = await app.db
     .update(books)
     .set({ ...input, updatedAt: app.now() })

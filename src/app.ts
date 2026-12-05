@@ -8,13 +8,7 @@ import { handleCheckout } from "./flows/checkout.ts";
 import { handleIntake } from "./flows/intake.ts";
 import { handleInstallHook } from "./flows/installValues.ts";
 import { makeCover3d } from "./flows/cover3d.ts";
-import {
-  accountView,
-  cancelView,
-  handleInvoicePaid,
-  reactivateView,
-  type HtmlResult,
-} from "./flows/lifecycle.ts";
+import { accountView, cancelView, handleInvoicePaid, reactivateView, type HtmlResult, handlePlanChanged } from "./flows/lifecycle.ts";
 import { parseOnboarding } from "./flows/onboarding.ts";
 import { deletePlanLink, getPlans, setPlanLink } from "./flows/plans.ts";
 import { booksEmbedScript, publicBooks } from "./flows/publicBooks.ts";
@@ -85,6 +79,7 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
   server.post("/hooks/intake", webhook("intake", async (data) => void (await handleIntake(app, data))));
   server.post("/hooks/checkout", webhook("checkout", async (data) => void (await handleCheckout(app, data))));
   server.post("/hooks/invoice-paid", webhook("invoice-paid", async (data) => void (await handleInvoicePaid(app, data))));
+  server.post("/hooks/plan-changed", webhook("plan-changed", async (data) => void (await handlePlanChanged(app, data))));
   server.post("/hooks/ghl-install", webhook("ghl-install", async (data) => void (await handleInstallHook(app, data))));
   server.post(
     "/hooks/onboarding",

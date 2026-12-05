@@ -1,5 +1,7 @@
 import { JOBS, type AppContext } from "../context.ts";
 import {
+  findAuthorByContact,
+  findAuthorByLocation,
   getAuthor,
   listTrialAuthorsWithContact,
   listUnpaidAuthorsWithContact,
@@ -9,6 +11,7 @@ import {
 import { addDays, todayIn } from "../lib/dates.ts";
 import { normEmail, verifyLinkToken } from "../lib/links.ts";
 import { clean } from "../lib/text.ts";
+import { currentPlanOf, forgetCurrentPlan } from "./plans.ts";
 import {
   accountPage,
   cancelConfirmPage,
@@ -115,6 +118,52 @@ export async function handleInvoicePaid(app: AppContext, body: Query): Promise<{
   }
   if (author.locationId) await app.queue.enqueue(JOBS.siteActive, { email, active: true });
   return { activated: true };
+}
+
+/**
+ * Re-reads the author's plan from GHL and brings our copy in step: plan interval (book limit), and
+ * status (GHL "active" -> active, "canceled" -> site switched off like our own cancel). Never throws.
+ * Called by /hooks/plan-changed and when a payment webhook arrives for an author who already exists (upgrades).
+ */
+export async function syncPlanState(app: AppContext, email: string): Promise<{ plan?: string; interval?: string; status?: string }> {
+  const author = await getAuthor(app.db, email);
+  if (!author?.locationId) return {};
+  try {
+    forgetCurrentPlan(author.locationId);
+    const plan = await currentPlanOf(app, author);
+    if (!plan) return {};
+    if (plan.interval !== author.planInterval) await updateAuthor(app.db, email, { planInterval: plan.interval });
+    const status = plan.status.toLowerCase();
+    const billing = author.billingStatus ?? "";
+    if ((status === "canceled" || status === "cancelled") && billing !== "cancelled") {
+      await cancelAuthor(app, email);
+    } else if (status === "active" && billing !== "active") {
+      await updateAuthor(app.db, email, { billingStatus: "active", cancelledAt: null });
+      if (billing === "cancelled") await app.queue.enqueue(JOBS.siteActive, { email, active: true });
+    }
+    await recordEvent(app.db, email, "plan_synced", { plan: plan.name, interval: plan.interval, status: plan.status });
+    return { plan: plan.name, interval: plan.interval, status: plan.status };
+  } catch (error) {
+    app.log.warn({ email, message: String(error) }, "plan sync failed");
+    return {};
+  }
+}
+
+/** GHL "subscription changed" workflow -> our backend. Finds the author by email, contact id or sub-account id. */
+export async function handlePlanChanged(app: AppContext, body: Query): Promise<{ matched: boolean }> {
+  const nested = (key: string): unknown => (typeof body["contact"] === "object" && body["contact"] !== null ? (body["contact"] as Record<string, unknown>)[key] : undefined);
+  const email = normEmail(body["email"] ?? nested("email"));
+  const contactId = clean(body["contact_id"] ?? body["contactId"] ?? nested("id"));
+  const locationId = clean(body["location_id"] ?? body["locationId"] ?? (typeof body["location"] === "object" && body["location"] !== null ? (body["location"] as Record<string, unknown>)["id"] : undefined));
+  let author = email !== "" ? await getAuthor(app.db, email) : undefined;
+  if (!author && contactId !== "") author = await findAuthorByContact(app.db, contactId);
+  if (!author && locationId !== "") author = await findAuthorByLocation(app.db, locationId);
+  if (!author) {
+    await recordEvent(app.db, email || "unknown", "plan_change_unmatched", { fields: Object.keys(body).slice(0, 30) }).catch(() => {});
+    return { matched: false };
+  }
+  await syncPlanState(app, author.email);
+  return { matched: true };
 }
 
 /** Job: switch the author's site on or off ("Site Active" custom value in their sub-account). */

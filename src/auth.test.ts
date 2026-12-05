@@ -3,8 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { buildApp } from "./app.ts";
 import { issueSetupToken } from "./auth/auth.ts";
-import { updateAuthor } from "./db/authors.ts";
-import { getAuthor } from "./db/authors.ts";
+import { getAuthor, updateAuthor } from "./db/authors.ts";
 import { amazonCover } from "./services/books.ts";
 import { createTestApp, hasDatabase, type TestApp } from "./testing/support.ts";
 
@@ -150,6 +149,34 @@ describe("logins, author dashboard and owner panel", { skip }, () => {
     assert.match(overview.upgradeUrl, /company-billing$/);
     ids.push((yearly.json() as any).book.id);
     for (const id of ids) await server.inject({ method: "DELETE", url: `/api/me/books/${id}`, headers: auth(authorToken) });
+  });
+
+  it("plan-changed webhook syncs plan and status; pre-order book goes live when an Amazon link is added", async () => {
+    const hook = (payload: object) => server.inject({ method: "POST", url: "/hooks/plan-changed", headers: json, payload });
+    t.ghl.plans = [{ planId: "p1", title: "Basic", prices: [{ id: "pm", billingInterval: "month", amount: 9.97, currency: "USD" }, { id: "py", billingInterval: "year", amount: 99.7, currency: "USD" }] }];
+    await updateAuthor(t.app.db, "ann@example.com", { planInterval: "month", billingStatus: "trial" });
+    t.ghl.subscription = { priceId: "py", status: "active" };
+    assert.equal((await hook({ email: "ann@example.com" })).statusCode, 200);
+    const author = await getAuthor(t.app.db, "ann@example.com");
+    assert.equal(author?.planInterval, "year");
+    assert.equal(author?.billingStatus, "active");
+    assert.equal((await hook({ email: "nobody@example.com" })).statusCode, 200); // unknown author: accepted, recorded
+
+    t.ghl.subscription = { priceId: "py", status: "canceled" };
+    await hook({ email: "ann@example.com" });
+    assert.equal((await getAuthor(t.app.db, "ann@example.com"))?.billingStatus, "cancelled");
+    t.ghl.subscription = { priceId: "py", status: "active" };
+    await hook({ email: "ann@example.com" });
+    assert.equal((await getAuthor(t.app.db, "ann@example.com"))?.billingStatus, "active");
+
+    const made = await server.inject({ method: "POST", url: "/api/me/books", headers: { ...auth(authorToken), ...json }, payload: { title: "Soon", status: "preorder", isbn: "9780743273565" } });
+    assert.equal(made.statusCode, 201);
+    const book = (made.json() as any).book;
+    assert.equal(book.status, "preorder");
+    assert.match(book.coverUrl, /m\.media-amazon\.com/);
+    const live = await server.inject({ method: "PUT", url: `/api/me/books/${book.id}`, headers: { ...auth(authorToken), ...json }, payload: { title: "Soon", status: "preorder", isbn: "9780743273565", amazonUrl: "https://www.amazon.com/dp/0743273567" } });
+    assert.equal((live.json() as any).book.status, "published");
+    await server.inject({ method: "DELETE", url: `/api/me/books/${book.id}`, headers: auth(authorToken) });
   });
 
   it("domain request is validated and saved; cancel tags the contact like Make did", async () => {
