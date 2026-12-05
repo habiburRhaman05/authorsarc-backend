@@ -12,10 +12,13 @@ const text = (max: number) => z.string().trim().max(max).default("");
 /** What the get-started form sends (field names match the website form). */
 export const signupSchema = z.object({
   mode: z.enum(["published", "prepublished"]).default("published"),
-  fullName: z.string().trim().min(2).max(80),
-  email: z.string().trim().email().max(200),
-  phone: text(30),
-  bio: text(1500),
+  fullName: z.string().trim().min(2, "Please enter your full name").max(80, "That name is a little long"),
+  email: z.string().trim().max(200, "That email is too long").email("That email address doesn't look right"),
+  phone: text(30).refine(
+    (v) => v === "" || (/^\+?[\d\s().-]+$/.test(v) && /^\d{7,15}$/.test(v.replace(/\D/g, ""))),
+    "Enter a valid phone number with 7-15 digits",
+  ),
+  bio: text(1500).refine((v) => v.length >= 40, "Tell us a little more - at least 40 characters"),
   website: text(300),
   facebook: text(300),
   instagram: text(300),
@@ -32,6 +35,9 @@ export const signupSchema = z.object({
   style: z.enum(["classic", "creative", "minimalist", "modern", "bold", "literary", "minimal"]).default("classic"),
   tagline: text(120),
   extra: text(1500),
+}).superRefine((value, ctx) => {
+  if (value.mode !== "published") return;
+  if (value.bookTitle === "") ctx.addIssue({ code: "custom", path: ["bookTitle"], message: "Your book title is required" });
 });
 export type Signup = z.infer<typeof signupSchema>;
 

@@ -220,7 +220,8 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
 
     const parsed = signupSchema.safeParse(fields);
     if (!parsed.success) {
-      return reply.code(400).send({ error: "invalid form", fields: parsed.error.issues.map((issue) => issue.path.join(".")) });
+      const issues = parsed.error.issues.map((issue) => ({ field: issue.path.join("."), message: issue.message }));
+      return reply.code(400).send({ error: issues[0]?.message ?? "invalid form", fields: issues.map((issue) => issue.field), issues });
     }
     try {
       return await reply.send({ ok: true, ...(await handleSignup(app, parsed.data, files)) });
