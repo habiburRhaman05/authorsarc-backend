@@ -1,3 +1,4 @@
+import { forgetCurrentPlan, resetPlanCache } from "./flows/plans.ts";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { buildApp } from "./app.ts";
@@ -126,6 +127,8 @@ describe("logins, author dashboard and owner panel", { skip }, () => {
   it("monthly plan allows 3 books, yearly unlimited; books are written to custom values", async () => {
     t.ghl.plans = [{ planId: "p1", title: "Basic", prices: [{ id: "pm", billingInterval: "month", amount: 9.97, currency: "USD" }, { id: "py", billingInterval: "year", amount: 99.7, currency: "USD" }] }];
     t.ghl.subscription = { priceId: "pm", status: "trialing" };
+    resetPlanCache();
+    forgetCurrentPlan();
     await updateAuthor(t.app.db, "ann@example.com", { planInterval: null });
     const add = (title: string) => server.inject({ method: "POST", url: "/api/me/books", headers: auth(authorToken), payload: { title, status: "published" } });
     const count = ((await server.inject({ method: "GET", url: "/api/me/overview", headers: auth(authorToken) })).json() as any).books.length as number;
@@ -138,10 +141,13 @@ describe("logins, author dashboard and owner panel", { skip }, () => {
     assert.ok(created.includes("Book 1 Title") && created.includes("Book 3 Title") && created.includes("Books Count"));
 
     t.ghl.subscription = { priceId: "py", status: "active" };
-    await updateAuthor(t.app.db, "ann@example.com", { planInterval: null });
+    forgetCurrentPlan();
     const yearly = await add("Fourth");
     assert.equal(yearly.statusCode, 201);
     assert.equal(((await server.inject({ method: "GET", url: "/api/me/overview", headers: auth(authorToken) })).json() as any).billing.interval, "year");
+    const overview = (await server.inject({ method: "GET", url: "/api/me/overview", headers: auth(authorToken) })).json() as any;
+    assert.equal(overview.plan.label, "$99.70/year");
+    assert.match(overview.upgradeUrl, /company-billing$/);
     ids.push((yearly.json() as any).book.id);
     for (const id of ids) await server.inject({ method: "DELETE", url: `/api/me/books/${id}`, headers: auth(authorToken) });
   });

@@ -36,6 +36,9 @@ export interface RawPlan {
   trialPeriod?: number;
   planLevel?: number;
   features?: string[];
+  saasProducts?: string[];
+  contactLimit?: number;
+  userLimit?: number;
   prices?: Array<{ id: string; billingInterval: string; active?: boolean; amount: number; currency: string; symbol?: string }>;
 }
 

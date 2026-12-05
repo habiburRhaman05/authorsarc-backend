@@ -17,6 +17,7 @@ import {
 } from "./flows/lifecycle.ts";
 import { parseOnboarding } from "./flows/onboarding.ts";
 import { deletePlanLink, getPlans, setPlanLink } from "./flows/plans.ts";
+import { booksEmbedScript, publicBooks } from "./flows/publicBooks.ts";
 import { buildStatus, handleSignup, SignupConflict, signupSchema, type UploadedFile } from "./flows/signup.ts";
 import { adminAllowed, registerDashboardRoutes } from "./routes/dashboard.ts";
 import { recordEvent } from "./db/authors.ts";
@@ -170,6 +171,17 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
       return reply.code(502).send({ error: "plans unavailable" });
     }
   });
+
+  // Public book list + embed script for the author's GHL /books page (renders any number of books).
+  server.get("/api/public/books/:locationId", async (request, reply) => {
+    const data = await publicBooks(app, String((request.params as Params)["locationId"] ?? ""));
+    if (!data) return reply.code(404).send({ books: [] });
+    return reply.header("cache-control", "public, max-age=60").send(data);
+  });
+  const embed = booksEmbedScript(app.config.PUBLIC_BASE_URL);
+  server.get("/embed/books.js", async (_request, reply) =>
+    reply.header("content-type", "application/javascript; charset=utf-8").header("cache-control", "public, max-age=300").header("access-control-allow-origin", "*").send(embed),
+  );
 
   // ISBN -> book details, to pre-fill the form.
   const isbnHits = new Map<string, { count: number; reset: number }>();

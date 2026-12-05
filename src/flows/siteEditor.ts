@@ -6,6 +6,8 @@ import { books, type Author } from "../db/schema.ts";
 import { customValueMap } from "./installValues.ts";
 import { cancelAuthor } from "./lifecycle.ts";
 import { buildStatus } from "./signup.ts";
+import { currentPlanOf, type CurrentPlan } from "./plans.ts";
+import { refreshDomainStatus } from "./domainCheck.ts";
 
 /** Custom values the author may edit from the dashboard (same set the build writes). */
 export const EDITABLE_LABELS = [
@@ -38,7 +40,8 @@ function siteOf(author: Author): string {
 /** Everything the author dashboard's first screen needs. */
 export async function authorOverview(app: AppContext, email: string) {
   const author = await authorOf(app, email);
-  const interval = await planIntervalOf(app, author);
+  const [plan, domainStatus] = await Promise.all([planOf(app, author), refreshDomainStatus(app, author)]);
+  const interval = plan?.interval ?? author.planInterval ?? undefined;
   const [status, list] = await Promise.all([
     buildStatus(app, email, undefined, { sessionEmail: email }),
     app.db.select().from(books).where(eq(books.authorEmail, email)).orderBy(asc(books.sortOrder), asc(books.id)),
@@ -53,7 +56,10 @@ export async function authorOverview(app: AppContext, email: string) {
     },
     billing: { status: author.billingStatus ?? "pending", trialEndsAt: author.trialEndAt, cancelledAt: author.cancelledAt, trialStartAt: author.trialStartAt, interval: interval ?? null },
     bookLimit: bookLimitFor(interval),
-    domain: { name: author.customDomain ?? "", status: author.domainStatus ?? "" },
+    plan: plan ?? null,
+    /** GHL SaaS v2 has no plan-change API: authors upgrade in their sub-account's Company Billing page. */
+    upgradeUrl: author.locationId ? `${app.config.GHL_APP_URL.replace(/\/$/, "")}/v2/location/${author.locationId}/settings/company-billing` : null,
+    domain: { name: author.customDomain ?? "", status: domainStatus },
     site: { ready: status.stage === "ready", stage: status.stage, percent: status.percent, previewUrl: status.previewUrl ?? null, hasSubAccount: Boolean(author.locationId) },
     books: list,
   };
@@ -125,19 +131,17 @@ export const MONTHLY_BOOK_LIMIT = 3;
 
 /** "month" | "year" from the author's GHL SaaS subscription, cached on the author. Undefined if unknown. */
 export async function planIntervalOf(app: AppContext, author: Author): Promise<string | undefined> {
-  if (author.planInterval) return author.planInterval;
-  if (!author.locationId) return undefined;
+  return (await planOf(app, author))?.interval ?? author.planInterval ?? undefined;
+}
+
+/** Live plan from GHL; keeps authors.plan_interval in step (it decides the book limit when GHL is unreachable). */
+export async function planOf(app: AppContext, author: Author): Promise<CurrentPlan | undefined> {
   try {
-    const ctx = { flow: "plan", email: author.email };
-    const sub = await app.ghl.getSaasSubscription(author.locationId, ctx);
-    if (!sub) return undefined;
-    const plans = await app.ghl.listPlans(ctx);
-    const interval = plans.flatMap((plan) => plan.prices ?? []).find((price) => price.id === sub.priceId)?.billingInterval;
-    if (!interval) return undefined;
-    await updateAuthor(app.db, author.email, { planInterval: interval });
-    return interval;
+    const plan = await currentPlanOf(app, author);
+    if (plan && plan.interval !== author.planInterval) await updateAuthor(app.db, author.email, { planInterval: plan.interval });
+    return plan;
   } catch (error) {
-    app.log.warn({ email: author.email, message: String(error) }, "plan interval lookup failed");
+    app.log.warn({ email: author.email, message: String(error) }, "plan lookup failed");
     return undefined;
   }
 }

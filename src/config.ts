@@ -56,6 +56,8 @@ const schema = z.object({
 
   /** Google Gemini: used for the 3D cover (and website text when no OpenAI key). Optional. */
   GEMINI_API_KEY: optionalString,
+  /** Where authors log in to their GHL sub-account (white-label domain if you have one). */
+  GHL_APP_URL: z.string().url().default("https://app.gohighlevel.com"),
   GEMINI_IMAGE_MODEL: z.string().default("gemini-3.1-flash-image"),
   GEMINI_TEXT_MODEL: z.string().default("gemini-3.5-flash-lite"),
   OPENAI_API_KEY: optionalString,
