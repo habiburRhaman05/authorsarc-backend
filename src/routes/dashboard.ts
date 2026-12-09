@@ -17,7 +17,12 @@ import {
   updateBook,
 } from "../flows/siteEditor.ts";
 
+import { getAuthor } from "../db/authors.ts";
+import { listInbox, readConversation, replyToConversation } from "../flows/inbox.ts";
+
 type Params = Record<string, unknown>;
+
+const CANCELLED = "Your AuthorsARC subscription has been cancelled, so your dashboard is closed. Contact plottwist@authorsarc.com to come back.";
 
 export function bearer(request: FastifyRequest): string | undefined {
   const header = request.headers.authorization;
@@ -42,6 +47,7 @@ function limiter(max: number, windowMs: number) {
 export function registerDashboardRoutes(server: FastifyInstance, app: AppContext): void {
   const loginLimit = limiter(20, 15 * 60_000);
   const passwordLimit = limiter(10, 15 * 60_000);
+  const replyLimit = limiter(30, 60 * 60_000);
 
   const fail = (reply: FastifyReply, error: unknown) => {
     if (error instanceof AuthError || error instanceof DashboardError) return reply.code(error.status).send({ error: error.message });
@@ -51,6 +57,9 @@ export function registerDashboardRoutes(server: FastifyInstance, app: AppContext
 
   const userOf = (request: FastifyRequest) => sessionUser(app.db, bearer(request), app.now());
 
+  /** A cancelled author loses the dashboard (books, fans, conversations, settings) and can't log in. */
+  const isCancelled = async (email: string): Promise<boolean> => (await getAuthor(app.db, email))?.billingStatus === "cancelled";
+
   /** Runs the handler only for a signed-in user with the given role. */
   const as =
     (role: "author" | "owner", handler: (user: User, request: FastifyRequest, reply: FastifyReply) => Promise<unknown>) =>
@@ -59,6 +68,7 @@ export function registerDashboardRoutes(server: FastifyInstance, app: AppContext
         const user = await userOf(request);
         if (!user) return reply.code(401).send({ error: "Please log in." });
         if (user.role !== role) return reply.code(403).send({ error: "You do not have access to this." });
+        if (role === "author" && (await isCancelled(user.email))) return reply.code(403).send({ error: CANCELLED, cancelled: true });
         reply.header("cache-control", "no-store");
         return await handler(user, request, reply);
       } catch (error) {
@@ -74,7 +84,12 @@ export function registerDashboardRoutes(server: FastifyInstance, app: AppContext
     const password = typeof body["password"] === "string" ? body["password"] : "";
     if (!email.includes("@") || password === "") return reply.code(400).send({ error: "Enter your email and password." });
     try {
-      return await reply.header("cache-control", "no-store").send(await login(app.db, email, password, app.now()));
+      const session = await login(app.db, email, password, app.now());
+      if (session.user.role === "author" && (await isCancelled(session.user.email))) {
+        await logout(app.db, session.token);
+        return await reply.code(403).send({ error: CANCELLED, cancelled: true });
+      }
+      return await reply.header("cache-control", "no-store").send(session);
     } catch (error) {
       return fail(reply, error);
     }
@@ -96,6 +111,7 @@ export function registerDashboardRoutes(server: FastifyInstance, app: AppContext
     try {
       const user = await userOf(request);
       if (!user) return reply.code(401).send({ error: "Please log in." });
+      if (user.role === "author" && (await isCancelled(user.email))) return reply.code(403).send({ error: CANCELLED, cancelled: true });
       return reply.header("cache-control", "no-store").send({ user: publicUser(user) });
     } catch (error) {
       return fail(reply, error);
@@ -149,7 +165,23 @@ export function registerDashboardRoutes(server: FastifyInstance, app: AppContext
     if (!Number.isSafeInteger(id) || id <= 0) throw new DashboardError(400, "bad book id");
     return id;
   };
-  server.post("/api/me/cancel", as("author", async (user, _request, reply) => reply.send(await cancelMySubscription(app, user.email))));
+  server.get(
+    "/api/me/conversations",
+    as("author", async (user, request, reply) => {
+      const q = (request.query as Params)["q"];
+      return reply.send(await listInbox(app, user.email, typeof q === "string" ? q : undefined));
+    }),
+  );
+  const conversationId = (request: FastifyRequest) => String((request.params as Params)["id"] ?? "");
+  server.get("/api/me/conversations/:id", as("author", async (user, request, reply) => reply.send(await readConversation(app, user.email, conversationId(request)))));
+  server.post(
+    "/api/me/conversations/:id/reply",
+    as("author", async (user, request, reply) => {
+      if (!replyLimit(user.email)) return reply.code(429).send({ error: "You're sending messages very fast. Wait a minute and try again." });
+      return reply.send(await replyToConversation(app, user.email, conversationId(request), ((request.body ?? {}) as Params)["message"]));
+    }),
+  );
+  server.post("/api/me/cancel",as("author", async (user, _request, reply) => reply.send(await cancelMySubscription(app, user.email))));
   server.put("/api/me/domain", as("author", async (user, request, reply) => reply.send(await requestDomain(app, user.email, ((request.body ?? {}) as Params)["domain"]))));
   server.post("/api/me/books", as("author", async (user, request, reply) => reply.code(201).send({ book: await createBook(app, user.email, bookBody(request)) })));
   server.put("/api/me/books/:id", as("author", async (user, request, reply) => reply.send({ book: await updateBook(app, user.email, bookId(request), bookBody(request)) })));

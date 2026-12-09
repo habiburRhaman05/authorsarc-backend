@@ -240,6 +240,34 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
     }
   });
 
+  // Homepage "Join the ARC" newsletter: the reader becomes a contact in the main AuthorsARC account.
+  const newsletterHits = new Map<string, { count: number; reset: number }>();
+  server.post("/api/newsletter", async (request, reply) => {
+    const now = Date.now();
+    const hit = newsletterHits.get(request.ip);
+    if (!hit || hit.reset < now) {
+      if (newsletterHits.size > 10_000) newsletterHits.clear();
+      newsletterHits.set(request.ip, { count: 1, reset: now + 3_600_000 });
+    } else if (++hit.count > 10) return reply.code(429).send({ error: "Too many tries. Please try again later." });
+    const body = params(request);
+    const name = (typeof body["name"] === "string" ? body["name"] : "").trim().replace(/\s+/g, " ").slice(0, 80);
+    const email = (typeof body["email"] === "string" ? body["email"] : "").trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) || email.length > 200) return reply.code(400).send({ error: "Enter a valid email address." });
+    if (!/\p{L}/u.test(name)) return reply.code(400).send({ error: "Enter your name." });
+    const [firstName = "", ...rest] = name.split(" ");
+    try {
+      const contactId = await app.ghl.upsertContact(
+        { name, firstName, lastName: rest.join(" "), email, phone: "", source: "AuthorsARC newsletter (Join the ARC)", website: "" },
+        { flow: "newsletter", email },
+      );
+      await app.ghl.addTags(contactId, ["newsletter", "join-the-arc"], { flow: "newsletter", email });
+      return await reply.send({ ok: true });
+    } catch (error) {
+      app.log.error({ route: "newsletter", message: error instanceof Error ? error.message : String(error) }, "newsletter signup failed");
+      return reply.code(503).send({ error: "We couldn't sign you up right now. Please try again in a minute." });
+    }
+  });
+
   // Build progress for the "your site is being built" page.
   server.get("/api/build-status", async (request, reply) => {
     const query = request.query as Params;

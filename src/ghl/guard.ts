@@ -78,6 +78,11 @@ const RULES: readonly Rule[] = [
   { method: "GET", pattern: /^\/funnels\/page$/, write: false },
   { method: "POST", pattern: /^\/users\/$/, write: true, check: checkUserCreate },
   { method: "POST", pattern: /^\/medias\/upload-file$/, write: true },
+  // Author dashboard inbox: read their own sub-account's conversations, reply to a fan.
+  { method: "GET", pattern: /^\/conversations\/search$/, write: false },
+  { method: "GET", pattern: new RegExp(`^/conversations/${ID}$`), write: false },
+  { method: "GET", pattern: new RegExp(`^/conversations/${ID}/messages$`), write: false },
+  { method: "POST", pattern: /^\/conversations\/messages$/, write: true },
   { method: "POST", pattern: /^\/oauth\/locationToken$/, write: false, check: checkTokenExchange },
 ];
 

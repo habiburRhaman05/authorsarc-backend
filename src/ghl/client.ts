@@ -16,6 +16,8 @@ export interface GhlRequest {
   form?: FormData;
   /** Sub-account the call is for (used to pick a per-location token in exchange/oauth mode). */
   locationId?: string;
+  /** GHL API version header (conversations use 2021-04-15). */
+  version?: string;
   /** form = application/x-www-form-urlencoded (GHL's OAuth endpoints). */
   encoding?: "json" | "form";
   /** Return non-2xx responses instead of throwing (Make's "don't stop on HTTP error"). */
@@ -117,7 +119,7 @@ export class GhlClient {
     let authRetried = false;
     const headers: Record<string, string> = {
       Authorization: `Bearer ${token}`,
-      Version: "2021-07-28",
+      Version: request.version ?? "2021-07-28",
       Accept: "application/json",
     };
     let body: BodyInit | null = null;

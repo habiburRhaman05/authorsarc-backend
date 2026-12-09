@@ -22,6 +22,30 @@ export interface Fan {
   tags: string[];
 }
 
+/** A conversation in an author's sub-account (their inbox). */
+export interface Conversation {
+  id: string;
+  contactId: string;
+  name: string;
+  email: string;
+  lastMessage: string;
+  /** GHL type, e.g. TYPE_EMAIL, TYPE_SMS. */
+  lastMessageType: string;
+  lastMessageAt: string;
+  unread: number;
+}
+
+export interface ConversationMessage {
+  id: string;
+  direction: "inbound" | "outbound";
+  body: string;
+  type: string;
+  at: string;
+}
+
+const CONVERSATIONS_VERSION = "2021-04-15";
+const str = (value: unknown): string => (typeof value === "string" ? value : "");
+
 export interface CustomValue {
   id: string;
   name: string;
@@ -56,6 +80,12 @@ export interface GhlPort {
   listCustomValues(locationId: string, ctx: GhlContext): Promise<CustomValue[] | undefined>;
   /** Contacts (fans) of a sub-account, newest first. */
   listFans(locationId: string, options: { page: number; limit: number; query?: string | undefined }, ctx: GhlContext): Promise<{ fans: Fan[]; total: number }>;
+  /** Every sub-account GHL holds for an email (more than one = a duplicate from a repeat purchase). */
+  listLocationIdsByEmail(email: string, ctx: GhlContext): Promise<string[]>;
+  listConversations(locationId: string, options: { limit: number; query?: string | undefined }, ctx: GhlContext): Promise<Conversation[]>;
+  getConversation(locationId: string, conversationId: string, ctx: GhlContext): Promise<{ id: string; locationId: string; contactId: string } | undefined>;
+  listMessages(locationId: string, conversationId: string, ctx: GhlContext): Promise<ConversationMessage[]>;
+  sendMessage(locationId: string, message: { contactId: string; type: "Email" | "SMS"; text: string; subject: string }, ctx: GhlContext): Promise<void>;
   updateCustomValue(locationId: string, id: string, name: string, value: string, ctx: GhlContext): Promise<void>;
   createCustomValue(locationId: string, name: string, value: string, ctx: GhlContext): Promise<void>;
   setSiteActive(locationId: string, active: boolean, ctx: GhlContext): Promise<"updated" | "created" | "no-access">;
@@ -218,6 +248,86 @@ export class GhlApi implements GhlPort {
     const fans = all.filter((f) => !/^\(example\)/i.test(f.name));
     const total = typeof response.data.total === "number" ? response.data.total - (all.length - fans.length) : fans.length;
     return { fans, total: Math.max(total, fans.length) };
+  }
+
+  async listLocationIdsByEmail(email: string, ctx: GhlContext): Promise<string[]> {
+    const response = await this.#client.request<LocationSearch>({
+      method: "GET",
+      path: "/locations/search",
+      query: { companyId: this.#companyId, email, limit: 10 },
+      allowError: true,
+      ctx,
+    });
+    return response.ok ? (response.data.locations ?? []).map((l) => l.id).filter((id): id is string => typeof id === "string") : [];
+  }
+
+  async listConversations(locationId: string, options: { limit: number; query?: string | undefined }, ctx: GhlContext): Promise<Conversation[]> {
+    const response = await this.#client.request<{ conversations?: Array<Record<string, unknown>> }>({
+      method: "GET",
+      path: "/conversations/search",
+      query: { locationId, limit: options.limit, sort: "desc", sortBy: "last_message_date", ...(options.query ? { query: options.query } : {}) },
+      locationId,
+      version: CONVERSATIONS_VERSION,
+      ctx,
+    });
+    return (response.data.conversations ?? []).map((c) => ({
+      id: str(c["id"]),
+      contactId: str(c["contactId"]),
+      name: str(c["fullName"]) || str(c["contactName"]) || str(c["email"]) || str(c["phone"]) || "Reader",
+      email: str(c["email"]),
+      lastMessage: str(c["lastMessageBody"]).slice(0, 200),
+      lastMessageType: str(c["lastMessageType"]),
+      lastMessageAt: typeof c["lastMessageDate"] === "number" ? new Date(c["lastMessageDate"]).toISOString() : str(c["lastMessageDate"]),
+      unread: typeof c["unreadCount"] === "number" ? c["unreadCount"] : 0,
+    }));
+  }
+
+  async getConversation(locationId: string, conversationId: string, ctx: GhlContext): Promise<{ id: string; locationId: string; contactId: string } | undefined> {
+    const response = await this.#client.request<Record<string, unknown>>({
+      method: "GET",
+      path: `/conversations/${conversationId}`,
+      locationId,
+      version: CONVERSATIONS_VERSION,
+      allowError: true,
+      ctx,
+    });
+    if (!response.ok) return undefined;
+    const data = (response.data["conversation"] as Record<string, unknown> | undefined) ?? response.data;
+    return { id: str(data["id"]), locationId: str(data["locationId"]), contactId: str(data["contactId"]) };
+  }
+
+  async listMessages(locationId: string, conversationId: string, ctx: GhlContext): Promise<ConversationMessage[]> {
+    const response = await this.#client.request<{ messages?: { messages?: Array<Record<string, unknown>> } }>({
+      method: "GET",
+      path: `/conversations/${conversationId}/messages`,
+      query: { limit: 50 },
+      locationId,
+      version: CONVERSATIONS_VERSION,
+      ctx,
+    });
+    return (response.data.messages?.messages ?? [])
+      .map((m) => ({
+        id: str(m["id"]),
+        direction: str(m["direction"]) === "outbound" ? ("outbound" as const) : ("inbound" as const),
+        body: str(m["body"]),
+        type: str(m["messageType"]),
+        at: str(m["dateAdded"]),
+      }))
+      .reverse();
+  }
+
+  async sendMessage(locationId: string, message: { contactId: string; type: "Email" | "SMS"; text: string; subject: string }, ctx: GhlContext): Promise<void> {
+    const html = message.text.replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch] ?? ch).replace(/\n/g, "<br>");
+    await this.#client.request({
+      method: "POST",
+      path: "/conversations/messages",
+      body: message.type === "Email"
+        ? { type: "Email", contactId: message.contactId, subject: message.subject, html, message: message.text }
+        : { type: "SMS", contactId: message.contactId, message: message.text },
+      locationId,
+      version: CONVERSATIONS_VERSION,
+      ctx,
+    });
   }
 
   async updateCustomValue(locationId: string, id: string, name: string, value: string, ctx: GhlContext): Promise<void> {

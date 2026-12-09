@@ -179,6 +179,55 @@ describe("logins, author dashboard and owner panel", { skip }, () => {
     await server.inject({ method: "DELETE", url: `/api/me/books/${book.id}`, headers: auth(authorToken) });
   });
 
+  it("conversations: lists the author's inbox, opens and replies only to their own conversations", async () => {
+    t.ghl.conversations = [
+      { id: "convOwn01", contactId: "fan1", name: "Fan One", email: "fan1@x.com", lastMessage: "Loved it", lastMessageType: "TYPE_SMS", lastMessageAt: "", unread: 1 },
+      { id: "convOther1", contactId: "fan2", name: "Stranger", email: "s@x.com", lastMessage: "hi", lastMessageType: "TYPE_EMAIL", lastMessageAt: "", unread: 0 },
+    ];
+    t.ghl.conversationLocation = { convOther1: "someoneElse" };
+    t.ghl.messages = { convOwn01: [{ id: "m1", direction: "inbound", body: "Loved it", type: "TYPE_SMS", at: "" }] };
+    const list = await server.inject({ method: "GET", url: "/api/me/conversations", headers: auth(authorToken) });
+    assert.equal(list.statusCode, 200);
+    assert.deepEqual((list.json() as any).conversations.map((c: any) => c.id), ["convOwn01"]);
+    const open = await server.inject({ method: "GET", url: "/api/me/conversations/convOwn01", headers: auth(authorToken) });
+    assert.equal((open.json() as any).messages[0].body, "Loved it");
+    // Someone else's conversation id: not found, and nothing is sent.
+    assert.equal((await server.inject({ method: "GET", url: "/api/me/conversations/convOther1", headers: auth(authorToken) })).statusCode, 404);
+    t.ghl.calls.length = 0;
+    const stolen = await server.inject({ method: "POST", url: "/api/me/conversations/convOther1/reply", headers: { ...auth(authorToken), ...json }, payload: { message: "hi" } });
+    assert.equal(stolen.statusCode, 404);
+    assert.equal(t.ghl.calls.filter((c) => c.op === "sendMessage").length, 0);
+    // Reply goes out the way the fan wrote (SMS here), from the author's own sub-account.
+    assert.equal((await server.inject({ method: "POST", url: "/api/me/conversations/convOwn01/reply", headers: { ...auth(authorToken), ...json }, payload: { message: " " } })).statusCode, 400);
+    const sent = await server.inject({ method: "POST", url: "/api/me/conversations/convOwn01/reply", headers: { ...auth(authorToken), ...json }, payload: { message: "Thank you!" } });
+    assert.equal(sent.statusCode, 200);
+    const call = t.ghl.calls.find((c) => c.op === "sendMessage");
+    assert.equal(call?.args[0], "locAnn123");
+    assert.deepEqual({ ...(call?.args[1] as any), subject: undefined }, { contactId: "fan1", type: "SMS", text: "Thank you!", subject: undefined });
+  });
+
+  it("a repeat purchase that made a second sub-account is flagged, never deleted", async () => {
+    const { flagDuplicateSubAccounts } = await import("./flows/checkout.ts");
+    t.ghl.locationsByEmail = { "ann@example.com": ["locAnn123", "locDup999"] };
+    t.ghl.calls.length = 0;
+    assert.deepEqual(await flagDuplicateSubAccounts(t.app, "ann@example.com", "locAnn123", "contact-ann"), ["locDup999"]);
+    assert.ok(t.ghl.tags().includes("duplicate-subaccount"));
+    t.ghl.locationsByEmail = { "ann@example.com": ["locAnn123"] };
+    assert.deepEqual(await flagDuplicateSubAccounts(t.app, "ann@example.com", "locAnn123", "contact-ann"), []);
+  });
+
+  it("newsletter signup adds a tagged contact and checks the input", async () => {
+    const post = (payload: object) => server.inject({ method: "POST", url: "/api/newsletter", headers: json, payload });
+    assert.equal((await post({ name: "Reader", email: "nope" })).statusCode, 400);
+    assert.equal((await post({ name: "", email: "r@example.com" })).statusCode, 400);
+    t.ghl.calls.length = 0;
+    assert.equal((await post({ name: "Rita Reader", email: "Rita@Example.com" })).statusCode, 200);
+    const upsert = t.ghl.calls.find((c) => c.op === "upsertContact")?.args[0] as any;
+    assert.equal(upsert.email, "rita@example.com");
+    assert.equal(upsert.lastName, "Reader");
+    assert.ok(t.ghl.tags().includes("newsletter"));
+  });
+
   it("domain request is validated and saved; cancel tags the contact like Make did", async () => {
     const bad = await server.inject({ method: "PUT", url: "/api/me/domain", headers: { ...auth(authorToken), ...json }, payload: { domain: "not a domain" } });
     assert.equal(bad.statusCode, 400);
@@ -188,7 +237,29 @@ describe("logins, author dashboard and owner panel", { skip }, () => {
 
     const cancelled = await server.inject({ method: "POST", url: "/api/me/cancel", headers: auth(authorToken) });
     assert.equal(cancelled.statusCode, 200);
-    assert.equal(((await server.inject({ method: "GET", url: "/api/me/overview", headers: auth(authorToken) })).json() as any).billing.status, "cancelled");
+    assert.equal((await getAuthor(t.app.db, "ann@example.com"))?.billingStatus, "cancelled");
+  });
+
+  it("after cancelling, the author can't use the dashboard, fans, conversations or log in", async () => {
+    for (const url of ["/api/me/overview", "/api/me/fans", "/api/me/conversations", "/api/me/books"]) {
+      const res = url === "/api/me/books"
+        ? await server.inject({ method: "POST", url, headers: { ...auth(authorToken), ...json }, payload: { title: "x" } })
+        : await server.inject({ method: "GET", url, headers: auth(authorToken) });
+      assert.equal(res.statusCode, 403, url);
+      assert.equal((res.json() as any).cancelled, true);
+    }
+    assert.equal((await server.inject({ method: "GET", url: "/api/auth/me", headers: auth(authorToken) })).statusCode, 403);
+    const login = await server.inject({ method: "POST", url: "/api/auth/login", headers: json, payload: { email: "ann@example.com", password: PASSWORD } });
+    assert.equal(login.statusCode, 403);
+    assert.equal((login.json() as any).token, undefined);
+
+    // Paying again (plan-changed webhook says active) opens everything back up.
+    t.ghl.subscription = { priceId: "py", status: "active" };
+    forgetCurrentPlan("locAnn123");
+    await server.inject({ method: "POST", url: "/hooks/plan-changed", headers: json, payload: { email: "ann@example.com" } });
+    const back = await server.inject({ method: "POST", url: "/api/auth/login", headers: json, payload: { email: "ann@example.com", password: PASSWORD } });
+    assert.equal(back.statusCode, 200);
+    authorToken = (back.json() as any).token;
   });
 
   it("owner panel: stats, author list/detail, login links, disabling a login", async () => {

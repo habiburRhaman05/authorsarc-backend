@@ -4,7 +4,7 @@ import { directDatabaseUrl, loadConfig, type Config } from "../config.ts";
 import type { AppContext, JobName, Timing } from "../context.ts";
 import { createDb } from "../db/client.ts";
 import { initDatabase } from "../db/init.ts";
-import type { CustomValue, Fan, GhlPort, RawPlan } from "../ghl/api.ts";
+import type { Conversation, ConversationMessage, CustomValue, Fan, GhlPort, RawPlan } from "../ghl/api.ts";
 import { customValueLabels } from "./labels.ts";
 import type { AiService } from "../services/ai.ts";
 import type { BookFacts, BookService } from "../services/books.ts";
@@ -23,6 +23,11 @@ export interface FakeGhl extends GhlPort {
   /** Custom values the author's sub-account has (names). Default: the full template set. */
   customValueNames: string[];
   fans: Fan[];
+  locationsByEmail: Record<string, string[]>;
+  conversations: Conversation[];
+  /** Which sub-account a conversation belongs to (default: the one asked about). */
+  conversationLocation: Record<string, string>;
+  messages: Record<string, ConversationMessage[]>;
   pagesAfterPolls: number;
   pagePolls: number;
   failOn: Set<string>;
@@ -44,6 +49,10 @@ export function fakeGhl(): FakeGhl {
     locationPolls: 0,
     customValueNames: [...customValueLabels],
     fans: [],
+    locationsByEmail: {},
+    conversations: [],
+    conversationLocation: {},
+    messages: {},
     pagesAfterPolls: 0,
     pagePolls: 0,
     failOn: new Set(),
@@ -94,6 +103,28 @@ export function fakeGhl(): FakeGhl {
       record("listFans", locationId, options);
       maybeFail("listFans");
       return { fans: fake.fans, total: fake.fans.length };
+    },
+    async listLocationIdsByEmail(email) {
+      record("listLocationIdsByEmail", email);
+      return fake.locationsByEmail[email] ?? [];
+    },
+    async listConversations(locationId) {
+      record("listConversations", locationId);
+      maybeFail("listConversations");
+      return fake.conversations.filter((c) => (fake.conversationLocation[c.id] ?? locationId) === locationId);
+    },
+    async getConversation(locationId, conversationId) {
+      record("getConversation", locationId, conversationId);
+      const c = fake.conversations.find((x) => x.id === conversationId);
+      return c ? { id: c.id, locationId: fake.conversationLocation[c.id] ?? locationId, contactId: c.contactId } : undefined;
+    },
+    async listMessages(locationId, conversationId) {
+      record("listMessages", locationId, conversationId);
+      return fake.messages[conversationId] ?? [];
+    },
+    async sendMessage(locationId, message) {
+      record("sendMessage", locationId, message);
+      maybeFail("sendMessage");
     },
     async updateCustomValue(locationId, id, name, value) {
       record("updateCustomValue", locationId, id, name, value);

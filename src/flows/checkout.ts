@@ -47,6 +47,27 @@ export async function handleCheckout(app: AppContext, body: Body): Promise<{ sta
     tagged = true;
     // An existing author paying again is usually a plan change: refresh their plan and book limit.
     await syncPlanState(app, email);
+    await flagDuplicateSubAccounts(app, email, author?.locationId ?? null, contactId);
   }
   return { started, tagged };
+}
+
+/**
+ * GHL SaaS makes a brand-new sub-account for every payment-link purchase, so an existing author who
+ * buys again ends up with two. We never delete sub-accounts; we flag the extra ones so the owner can
+ * cancel them (tag "duplicate-subaccount" on the contact + an event with the ids to cancel).
+ */
+export async function flagDuplicateSubAccounts(app: AppContext, email: string, keep: string | null, contactId: string): Promise<string[]> {
+  try {
+    const ids = await app.ghl.listLocationIdsByEmail(email, { flow: "checkout", email });
+    const extra = ids.filter((id) => id !== keep);
+    if (keep === null || extra.length === 0) return [];
+    await recordEvent(app.db, email, "duplicate_subaccount", { keep, cancel: extra });
+    if (contactId !== "") await app.ghl.addTags(contactId, ["duplicate-subaccount"], { flow: "checkout", email });
+    app.log.warn({ email, keep, cancel: extra }, "duplicate sub-account after a repeat purchase");
+    return extra;
+  } catch (error) {
+    app.log.warn({ email, message: String(error) }, "duplicate sub-account check failed");
+    return [];
+  }
 }

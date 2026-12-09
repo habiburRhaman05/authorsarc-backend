@@ -35,7 +35,7 @@ const schema = z.object({
   GHL_OAUTH_SCOPES: z
     .string()
     .default(
-      "oauth.readonly oauth.write locations.readonly locations/customValues.readonly locations/customValues.write locations/customFields.readonly locations/customFields.write contacts.readonly contacts.write medias.readonly medias.write users.readonly users.write funnels/funnel.readonly funnels/page.readonly saas/location.read saas/location.write",
+      "oauth.readonly oauth.write locations.readonly locations/customValues.readonly locations/customValues.write locations/customFields.readonly locations/customFields.write contacts.readonly contacts.write medias.readonly medias.write users.readonly users.write funnels/funnel.readonly funnels/page.readonly saas/location.read saas/location.write conversations.readonly conversations.write conversations/message.readonly conversations/message.write",
     ),
   /** Version id of the live app version (from the app's Install link). Defaults to the Client ID prefix. */
   GHL_APP_VERSION_ID: optionalString,
