@@ -75,6 +75,8 @@ export interface GhlPort {
     ctx: GhlContext,
   ): Promise<string>;
   addTags(contactId: string, tags: string[], ctx: GhlContext): Promise<void>;
+  /** Adds a note to a contact (contact-form messages). */
+  addNote(contactId: string, body: string, ctx: GhlContext): Promise<void>;
   getContact(contactId: string, ctx: GhlContext): Promise<{ email: string; website: string; companyName: string; tags: string[] } | undefined>;
   updateContact(contactId: string, body: Record<string, unknown>, ctx: GhlContext): Promise<boolean>;
   listCustomValues(locationId: string, ctx: GhlContext): Promise<CustomValue[] | undefined>;
@@ -174,6 +176,10 @@ export class GhlApi implements GhlPort {
       body: { tags },
       ctx,
     });
+  }
+
+  async addNote(contactId: string, body: string, ctx: GhlContext): Promise<void> {
+    await this.#client.request({ method: "POST", path: `/contacts/${contactId}/notes`, body: { body }, ctx });
   }
 
   async getContact(

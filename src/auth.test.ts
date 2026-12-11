@@ -228,6 +228,20 @@ describe("logins, author dashboard and owner panel", { skip }, () => {
     assert.ok(t.ghl.tags().includes("newsletter"));
   });
 
+  it("contact page message becomes a tagged contact with the message as a note", async () => {
+    const post = (payload: object) => server.inject({ method: "POST", url: "/api/contact", headers: json, payload });
+    assert.equal((await post({ email: "bad", message: "Hello there" })).statusCode, 400);
+    assert.equal((await post({ email: "c@example.com", phone: "abc", message: "Hello there" })).statusCode, 400);
+    assert.equal((await post({ email: "c@example.com", message: "" })).statusCode, 400);
+    t.ghl.calls.length = 0;
+    assert.equal((await post({ firstName: "Cara", lastName: "Writer", email: "Cara@Example.com", message: "I published my book. Now what?" })).statusCode, 200);
+    const upsert = t.ghl.calls.find((c) => c.op === "upsertContact")?.args[0] as any;
+    assert.equal(upsert.email, "cara@example.com");
+    const note = t.ghl.calls.find((c) => c.op === "addNote")?.args[1] as string;
+    assert.ok(note.includes("I published my book. Now what?"));
+    assert.ok(t.ghl.tags().includes("contact-form"));
+  });
+
   it("domain request is validated and saved; cancel tags the contact like Make did", async () => {
     const bad = await server.inject({ method: "PUT", url: "/api/me/domain", headers: { ...auth(authorToken), ...json }, payload: { domain: "not a domain" } });
     assert.equal(bad.statusCode, 400);

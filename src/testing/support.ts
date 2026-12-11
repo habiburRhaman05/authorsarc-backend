@@ -82,6 +82,10 @@ export function fakeGhl(): FakeGhl {
       maybeFail("upsertContact");
       return `contact-${contact.email.split("@")[0]}`;
     },
+    async addNote(contactId, body) {
+      record("addNote", contactId, body);
+      maybeFail("addNote");
+    },
     async addTags(contactId, tags) {
       record("addTags", contactId, tags);
       maybeFail("addTags");

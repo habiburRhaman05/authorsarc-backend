@@ -268,6 +268,40 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
     }
   });
 
+  // Contact page: the sender becomes a contact in the main AuthorsARC account, with the message as a note.
+  const contactHits = new Map<string, { count: number; reset: number }>();
+  server.post("/api/contact", async (request, reply) => {
+    const now = Date.now();
+    const hit = contactHits.get(request.ip);
+    if (!hit || hit.reset < now) {
+      if (contactHits.size > 10_000) contactHits.clear();
+      contactHits.set(request.ip, { count: 1, reset: now + 3_600_000 });
+    } else if (++hit.count > 5) return reply.code(429).send({ error: "Too many messages. Please try again later." });
+    const body = params(request);
+    const text = (key: string, max: number): string => (typeof body[key] === "string" ? (body[key] as string) : "").trim().replace(/[ \t]+/g, " ").slice(0, max);
+    const firstName = text("firstName", 60);
+    const lastName = text("lastName", 60);
+    const email = text("email", 200).toLowerCase();
+    const phone = text("phone", 30);
+    const message = text("message", 2000);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return reply.code(400).send({ error: "Enter a valid email address.", field: "email" });
+    if (phone !== "" && !/^[+()\d\s.-]{7,20}$/.test(phone)) return reply.code(400).send({ error: "Enter a valid phone number.", field: "phone" });
+    if (message.length < 5) return reply.code(400).send({ error: "Write a short message.", field: "message" });
+    const name = `${firstName} ${lastName}`.trim();
+    try {
+      const contactId = await app.ghl.upsertContact(
+        { name, firstName, lastName, email, phone, source: "AuthorsARC contact page", website: "" },
+        { flow: "contact", email },
+      );
+      await app.ghl.addNote(contactId, `Message from the AuthorsARC contact page:\n\n${message}`, { flow: "contact", email });
+      await app.ghl.addTags(contactId, ["contact-form"], { flow: "contact", email });
+      return await reply.send({ ok: true });
+    } catch (error) {
+      app.log.error({ route: "contact", message: error instanceof Error ? error.message : String(error) }, "contact message failed");
+      return reply.code(503).send({ error: "We couldn't send your message right now. Please email plottwist@authorsarc.com." });
+    }
+  });
+
   // Build progress for the "your site is being built" page.
   server.get("/api/build-status", async (request, reply) => {
     const query = request.query as Params;
