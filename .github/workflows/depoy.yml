@@ -41,10 +41,11 @@ jobs:
                 username: ${{ secrets.EC2_USERNAME }}
                 password: ${{ secrets.PASSWORD }}
                 port: ${{ secrets.PORT }}
-                script: 
+                envs: ${{ secrets.ENV }}
+                script: |
+                    echo "$ENV" > ~/.env
                     docker pull ${{ secrets.DOCKER_USERNAME }}/make.com-backend:latest
                     docker stop make.com-backend || true
                     docker rm make.com-backend || true
-                    docker run -d --name make.com-backend -p 8000:8000 ${{ secrets.DOCKER_USERNAME }}/make.com-backend:latest
-                    docker images purne -f
-                    
+                    docker run -d --name make.com-backend  --env-file ~/.env -p 8000:8000 ${{ secrets.DOCKER_USERNAME }}/make.com-backend:latest
+                    docker images prune -f
