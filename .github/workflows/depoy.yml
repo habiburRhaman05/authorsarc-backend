@@ -33,6 +33,18 @@ jobs:
               with:
                    context: .
                    push: true
-                   tags: habib897/make.com-backend:stg
-    
+                   tags: habib897/make.com-backend:latest
+            - name: Execute remote SSH commands using password
+              uses: appleboy/ssh-action@v1
+              with:
+                host: ${{ secrets.EC2HOST }}
+                username: ${{ secrets.EC2_USERNAME }}
+                password: ${{ secrets.PASSWORD }}
+                port: ${{ secrets.PORT }}
+                script: 
+                    docker pull ${{ secrets.DOCKER_USERNAME }}/make.com-backend:latest
+                    docker stop make.com-backend || true
+                    docker rm make.com-backend || true
+                    docker run -d --name make.com-backend -p 8000:8000 ${{ secrets.DOCKER_USERNAME }}/make.com-backend:latest
+                    docker images purne -f
                     
