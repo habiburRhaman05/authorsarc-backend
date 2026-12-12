@@ -47,5 +47,5 @@ jobs:
                     docker pull ${{ secrets.DOCKER_USERNAME }}/make.com-backend:latest
                     docker stop make.com-backend || true
                     docker rm make.com-backend || true
-                    docker run -d --name make.com-backend  --env-file ~/.env -p 8000:8000 ${{ secrets.DOCKER_USERNAME }}/make.com-backend:latest
+                    docker run -d --name make.com-backend  --env-file ~/.env -p 8080:8080 ${{ secrets.DOCKER_USERNAME }}/make.com-backend:latest
                     docker images prune -f
