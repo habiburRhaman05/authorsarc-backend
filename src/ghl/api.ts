@@ -10,7 +10,7 @@ interface ContactResponse {
   contact?: { id?: string };
 }
 interface FunnelList {
-  funnels?: Array<{ _id?: string; id?: string }>;
+  funnels?: Array<{ _id?: string; id?: string; name?: string }>;
 }
 
 export interface Fan {
@@ -370,7 +370,11 @@ export class GhlApi implements GhlPort {
     return "created";
   }
 
-  /** Page ids of the author's first funnel (the first one is used for the site preview link). */
+  /**
+ * Page ids of the author's first funnel, with the HOME page first (it is used for the site preview link).
+ * GHL lists pages by name, so "About The Author" can come before the home page. The home page is the one named like
+ * the funnel ("AuthorsARC Classic Template"), otherwise the first that is not About / Contact / Privacy / Terms.
+ */
   async listFunnelPageIds(locationId: string, ctx: GhlContext): Promise<string[]> {
     const funnels = await this.#client.request<FunnelList>({
       method: "GET",
@@ -380,7 +384,8 @@ export class GhlApi implements GhlPort {
       allowError: true,
       ctx,
     });
-    const funnelId = funnels.data?.funnels?.[0]?._id ?? funnels.data?.funnels?.[0]?.id;
+    const firstFunnel = funnels.data?.funnels?.[0];
+    const funnelId = firstFunnel?._id ?? firstFunnel?.id;
     if (!funnels.ok || !funnelId) return [];
 
     const pages = await this.#client.request<unknown>({
@@ -393,9 +398,14 @@ export class GhlApi implements GhlPort {
     });
     if (!pages.ok) return [];
     const list = Array.isArray(pages.data) ? pages.data : ((pages.data as { pages?: unknown[] } | null)?.pages ?? []);
-    return (list as Array<{ _id?: string; id?: string }>)
-      .map((page) => page._id ?? page.id)
-      .filter((id): id is string => typeof id === "string" && id !== "");
+    const pagesOf = (list as Array<{ _id?: string; id?: string; name?: string }>)
+      .map((page) => ({ id: page._id ?? page.id, name: (page.name ?? "").trim() }))
+      .filter((page): page is { id: string; name: string } => typeof page.id === "string" && page.id !== "");
+    const funnelName = (firstFunnel?.name ?? "").trim().toLowerCase();
+    const home =
+      pagesOf.find((page) => funnelName !== "" && page.name.toLowerCase() === funnelName) ??
+      pagesOf.find((page) => !/about|contact|privacy|terms/i.test(page.name));
+    return [...(home ? [home] : []), ...pagesOf.filter((page) => page !== home)].map((page) => page.id);
   }
 
   /** Creates the author's login for their own sub-account. Returns the HTTP status (non-2xx is tolerated). */
