@@ -6,6 +6,7 @@ import { getAuthor, updateAuthor } from "../db/authors.ts";
 import { books, type Author } from "../db/schema.ts";
 import { normEmail } from "../lib/links.ts";
 import { handleIntake } from "./intake.ts";
+import { affiliateLink } from "../lib/amazon.ts";
 
 const text = (max: number) => z.string().trim().max(max).default("");
 
@@ -23,6 +24,9 @@ export const signupSchema = z.object({
   facebook: text(300),
   instagram: text(300),
   twitter: text(300),
+  tiktok: text(300),
+  youtube: text(300),
+  goodreads: text(300),
   bookTitle: text(160),
   subtitle: text(200),
   genre: text(80),
@@ -32,6 +36,7 @@ export const signupSchema = z.object({
   isbn: text(20),
   amazonUrl: text(500),
   description: text(2500),
+  shortDescription: text(400),
   style: z.enum(["classic", "creative", "minimalist", "modern", "bold", "literary", "minimal"]).default("classic"),
   tagline: text(120),
   extra: text(1500),
@@ -74,7 +79,7 @@ export class SignupConflict extends Error {}
 export async function handleSignup(
   app: AppContext,
   input: Signup,
-  files: { photo?: UploadedFile | undefined; cover?: UploadedFile | undefined } = {},
+  files: { photo?: UploadedFile | undefined; cover?: UploadedFile | undefined; backCover?: UploadedFile | undefined; logo?: UploadedFile | undefined } = {},
 ): Promise<{ email: string; token: string; style: string }> {
   const email = normEmail(input.email);
   const [existingUser, existingAuthor] = await Promise.all([findUser(app.db, email), getAuthor(app.db, email)]);
@@ -84,7 +89,12 @@ export async function handleSignup(
   if (existingAuthor && existingAuthor.status !== "pending_checkout") {
     throw new SignupConflict("This email is already signed up. Please log in, or contact support for a new login link.");
   }
-  const [photoUrl, coverUrl] = await Promise.all([upload(app, email, "photo", files.photo), upload(app, email, "cover", files.cover)]);
+  const [photoUrl, coverUrl, backCoverUrl, logoUrl] = await Promise.all([
+    upload(app, email, "photo", files.photo),
+    upload(app, email, "cover", files.cover),
+    upload(app, email, "back-cover", files.backCover),
+    upload(app, email, "logo", files.logo),
+  ]);
 
   const result = await handleIntake(app, {
     name: input.fullName,
@@ -113,7 +123,13 @@ export async function handleSignup(
   });
   if (!result.handled) throw new Error("signup was not accepted");
 
-  await updateAuthor(app.db, email, { signup: { ...input, email, photoUrl: photoUrl ?? "", coverUrl: coverUrl ?? "", submittedAt: app.now().toISOString() } });
+  await updateAuthor(app.db, email, {
+    signup: { ...input, email, photoUrl: photoUrl ?? "", coverUrl: coverUrl ?? "", backCoverUrl: backCoverUrl ?? "", logoUrl: logoUrl ?? "", submittedAt: app.now().toISOString() },
+    tiktok: input.tiktok || null,
+    youtube: input.youtube || null,
+    goodreads: input.goodreads || null,
+    logoUrl: logoUrl ?? null,
+  });
   const title = input.bookTitle.trim();
   await app.db.delete(books).where(eq(books.authorEmail, email));
   if (title !== "") {
@@ -122,9 +138,11 @@ export async function handleSignup(
       title,
       subtitle: input.subtitle || null,
       isbn: input.isbn || null,
-      amazonUrl: input.amazonUrl || null,
+      amazonUrl: input.amazonUrl ? await affiliateLink(input.amazonUrl, { title, isbn: input.isbn }, app.config.AFFILIATE_TAG) : null,
       coverUrl: coverUrl ?? null,
+      backCoverUrl: backCoverUrl ?? null,
       description: input.description || null,
+      shortDescription: input.shortDescription || null,
       genre: input.genre || null,
       status: input.mode === "prepublished" ? "preorder" : "published",
       releaseDate: (input.mode === "prepublished" ? input.expectedDate : input.publicationDate) || null,

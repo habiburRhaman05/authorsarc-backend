@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { AuthError, changePassword, login, logout, publicUser, sessionUser, setPasswordWithToken } from "../auth/auth.ts";
 import type { AppContext } from "../context.ts";
 import type { User } from "../db/schema.ts";
-import { authorDetail, listAuthors, loginLink, ownerStats, setLoginDisabled } from "../flows/owner.ts";
+import { attentionList, authorDetail, deactivateAuthor, listAuthors, loginLink, ownerStats, reactivateAuthor, resync, retryBuild, setAccess, setLoginDisabled } from "../flows/owner.ts";
 import {
   authorOverview,
   bookSchema,
@@ -11,6 +11,8 @@ import {
   DashboardError,
   deleteBook,
   getSiteValues,
+  UPLOAD_KINDS,
+  uploadAuthorImage,
   listFans,
   requestDomain,
   saveSiteValues,
@@ -18,11 +20,11 @@ import {
 } from "../flows/siteEditor.ts";
 
 import { getAuthor } from "../db/authors.ts";
+import { accessOf, type Access } from "../flows/access.ts";
+import { todayIn } from "../lib/dates.ts";
 import { listInbox, readConversation, replyToConversation } from "../flows/inbox.ts";
 
 type Params = Record<string, unknown>;
-
-const CANCELLED = "Your AuthorsARC subscription has been cancelled, so your dashboard is closed. Contact plottwist@authorsarc.com to come back.";
 
 export function bearer(request: FastifyRequest): string | undefined {
   const header = request.headers.authorization;
@@ -57,18 +59,27 @@ export function registerDashboardRoutes(server: FastifyInstance, app: AppContext
 
   const userOf = (request: FastifyRequest) => sessionUser(app.db, bearer(request), app.now());
 
-  /** A cancelled author loses the dashboard (books, fans, conversations, settings) and can't log in. */
-  const isCancelled = async (email: string): Promise<boolean> => (await getAuthor(app.db, email))?.billingStatus === "cancelled";
+  /**
+   * A cancelled / trial-ended author can still log in, but is LOCKED: only the plan screen works (see allowLocked).
+   * Every other author route is refused here on the server, whatever the page shows.
+   */
+  const accessFor = async (email: string): Promise<Access> => {
+    const author = await getAuthor(app.db, email);
+    return author ? accessOf(author, todayIn(app.config.TIMEZONE, app.now())) : { locked: false, reason: null, message: "" };
+  };
 
   /** Runs the handler only for a signed-in user with the given role. */
   const as =
-    (role: "author" | "owner", handler: (user: User, request: FastifyRequest, reply: FastifyReply) => Promise<unknown>) =>
+    (role: "author" | "owner", handler: (user: User, request: FastifyRequest, reply: FastifyReply) => Promise<unknown>, options: { allowLocked?: boolean } = {}) =>
     async (request: FastifyRequest, reply: FastifyReply) => {
       try {
         const user = await userOf(request);
         if (!user) return reply.code(401).send({ error: "Please log in." });
         if (user.role !== role) return reply.code(403).send({ error: "You do not have access to this." });
-        if (role === "author" && (await isCancelled(user.email))) return reply.code(403).send({ error: CANCELLED, cancelled: true });
+        if (role === "author" && !options.allowLocked) {
+          const access = await accessFor(user.email);
+          if (access.locked) return reply.code(403).send({ error: access.message, locked: true, reason: access.reason });
+        }
         reply.header("cache-control", "no-store");
         return await handler(user, request, reply);
       } catch (error) {
@@ -85,10 +96,6 @@ export function registerDashboardRoutes(server: FastifyInstance, app: AppContext
     if (!email.includes("@") || password === "") return reply.code(400).send({ error: "Enter your email and password." });
     try {
       const session = await login(app.db, email, password, app.now());
-      if (session.user.role === "author" && (await isCancelled(session.user.email))) {
-        await logout(app.db, session.token);
-        return await reply.code(403).send({ error: CANCELLED, cancelled: true });
-      }
       return await reply.header("cache-control", "no-store").send(session);
     } catch (error) {
       return fail(reply, error);
@@ -111,8 +118,8 @@ export function registerDashboardRoutes(server: FastifyInstance, app: AppContext
     try {
       const user = await userOf(request);
       if (!user) return reply.code(401).send({ error: "Please log in." });
-      if (user.role === "author" && (await isCancelled(user.email))) return reply.code(403).send({ error: CANCELLED, cancelled: true });
-      return reply.header("cache-control", "no-store").send({ user: publicUser(user) });
+      const access = user.role === "author" ? await accessFor(user.email) : { locked: false, reason: null, message: "" };
+      return reply.header("cache-control", "no-store").send({ user: publicUser(user), access });
     } catch (error) {
       return fail(reply, error);
     }
@@ -138,7 +145,8 @@ export function registerDashboardRoutes(server: FastifyInstance, app: AppContext
   });
 
   // ---- Author dashboard (only their own data: the email always comes from the session) ----
-  server.get("/api/me/overview", as("author", async (user, _request, reply) => reply.send(await authorOverview(app, user.email))));
+  // The one dashboard call a locked author may make: it returns only their plan and the upgrade link.
+  server.get("/api/me/overview", as("author", async (user, _request, reply) => reply.send(await authorOverview(app, user.email)), { allowLocked: true }));
   server.get("/api/me/site", as("author", async (user, _request, reply) => reply.send(await getSiteValues(app, user.email))));
   server.put(
     "/api/me/site",
@@ -181,6 +189,22 @@ export function registerDashboardRoutes(server: FastifyInstance, app: AppContext
       return reply.send(await replyToConversation(app, user.email, conversationId(request), ((request.body ?? {}) as Params)["message"]));
     }),
   );
+  // Image upload (book cover, back cover, author photo, site logo). Returns a link the page then saves.
+  const uploadLimit = limiter(40, 60 * 60_000);
+  server.post(
+    "/api/me/upload",
+    as("author", async (user, request, reply) => {
+      if (!uploadLimit(user.email)) return reply.code(429).send({ error: "Too many uploads. Try again in a little while." });
+      if (!request.isMultipart()) return reply.code(400).send({ error: "Send the image as a form upload." });
+      const file = await request.file();
+      if (!file) return reply.code(400).send({ error: "No image received." });
+      const field = file.fields["kind"];
+      const kind = typeof field === "object" && field !== null && !Array.isArray(field) && "value" in field ? String((field as { value: unknown }).value) : "";
+      if (!UPLOAD_KINDS.has(kind)) return reply.code(400).send({ error: "Unknown image type." });
+      const data = await file.toBuffer();
+      return reply.send(await uploadAuthorImage(app, user.email, kind, { data, contentType: file.mimetype }));
+    }),
+  );
   server.post("/api/me/cancel",as("author", async (user, _request, reply) => reply.send(await cancelMySubscription(app, user.email))));
   server.put("/api/me/domain", as("author", async (user, request, reply) => reply.send(await requestDomain(app, user.email, ((request.body ?? {}) as Params)["domain"]))));
   server.post("/api/me/books", as("author", async (user, request, reply) => reply.code(201).send({ book: await createBook(app, user.email, bookBody(request)) })));
@@ -209,6 +233,13 @@ export function registerDashboardRoutes(server: FastifyInstance, app: AppContext
     "/api/owner/authors/:email/login-link",
     as("owner", async (_user, request, reply) => reply.send(await loginLink(app, emailParam(request), app.config.FRONTEND_URL))),
   );
+  const bodyOf = (request: FastifyRequest): Params => (request.body ?? {}) as Params;
+  server.get("/api/owner/attention", as("owner", async (_user, _request, reply) => reply.send(await attentionList(app))));
+  server.post("/api/owner/authors/:email/reactivate", as("owner", async (user, request, reply) => reply.send(await reactivateAuthor(app, emailParam(request), { ...bodyOf(request), by: user.email }))));
+  server.post("/api/owner/authors/:email/access", as("owner", async (user, request, reply) => reply.send(await setAccess(app, emailParam(request), { ...bodyOf(request), by: user.email }))));
+  server.post("/api/owner/authors/:email/deactivate", as("owner", async (user, request, reply) => reply.send(await deactivateAuthor(app, emailParam(request), user.email))));
+  server.post("/api/owner/authors/:email/retry-build", as("owner", async (user, request, reply) => reply.send(await retryBuild(app, emailParam(request), user.email))));
+  server.post("/api/owner/authors/:email/resync", as("owner", async (user, request, reply) => reply.send(await resync(app, emailParam(request), bodyOf(request)["what"], user.email))));
   server.post(
     "/api/owner/authors/:email/login",
     as("owner", async (_user, request, reply) => {

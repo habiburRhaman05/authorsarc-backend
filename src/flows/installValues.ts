@@ -27,8 +27,18 @@ export function customValueMap(author: Author): Array<{ label: string; value: st
     { label: "Social Instagram", value: author.instagram ?? "" },
     { label: "Social X", value: author.twitter ?? "" },
     { label: "Social Website", value: author.website ?? "" },
+    { label: "Social TikTok", value: author.tiktok ?? "" },
+    { label: "Social YouTube", value: author.youtube ?? "" },
+    { label: "Social Goodreads", value: author.goodreads ?? "" },
+    { label: "Site Logo Url", value: author.logoUrl ?? "" },
   ];
 }
+
+/**
+ * Values added after the first site template. Older templates don't have them, so they are created in the author's
+ * sub-account the first time there is something to put in them (the template then shows them when it uses the name).
+ */
+export const NEW_LABELS = new Set(["Social TikTok", "Social YouTube", "Social Goodreads", "Site Logo Url"]);
 
 /** Longer values (e.g. a base64 photo) are skipped, same limit Make used. */
 const MAX_VALUE_LENGTH = 3000;
@@ -67,6 +77,11 @@ export async function writeAuthorValues(app: AppContext, author: Author, locatio
     }
     const existing = values.find((candidate) => candidate.name === entry.label);
     if (!existing) {
+      if (NEW_LABELS.has(entry.label)) {
+        await app.ghl.createCustomValue(locationId, entry.label, entry.value, ctx);
+        result.written.push(entry.label);
+        continue;
+      }
       result.missingInGhl.push(entry.label);
       continue;
     }

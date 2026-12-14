@@ -84,6 +84,11 @@ const STATEMENTS = [
   `alter table authors add column if not exists custom_domain text`,
   `alter table authors add column if not exists plan_interval text`,
   `alter table authors add column if not exists domain_status text`,
+  `alter table authors add column if not exists admin_managed boolean not null default false`,
+  `alter table authors add column if not exists tiktok text`,
+  `alter table authors add column if not exists youtube text`,
+  `alter table authors add column if not exists goodreads text`,
+  `alter table authors add column if not exists logo_url text`,
   `create table if not exists books (
     id bigserial primary key,
     author_email text not null,
@@ -101,6 +106,8 @@ const STATEMENTS = [
     updated_at timestamptz not null default now()
   )`,
   `create index if not exists books_author_idx on books (author_email, sort_order)`,
+  `alter table books add column if not exists back_cover_url text`,
+  `alter table books add column if not exists short_description text`,
 ];
 
 export async function initDatabase(pool: Pool): Promise<void> {

@@ -35,7 +35,7 @@ function keyMatches(expected: string, given: unknown): boolean {
 export async function buildApp(app: AppContext): Promise<FastifyInstance> {
   const server = Fastify({ logger: false, bodyLimit: 20 * 1024 * 1024 });
   await server.register(formbody);
-  await server.register(multipart, { limits: { fileSize: 10 * 1024 * 1024, files: 2, fields: 40 } });
+  await server.register(multipart, { limits: { fileSize: 10 * 1024 * 1024, files: 4, fields: 50 } });
 
   const sendHtml = (reply: FastifyReply, result: HtmlResult): FastifyReply => {
     reply.code(result.status).header("content-type", "text/html; charset=utf-8");
@@ -205,13 +205,13 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
     else if (++hit.count > 15) return reply.code(429).send({ error: "too many submissions, try again later" });
 
     const fields: Record<string, unknown> = {};
-    const files: { photo?: UploadedFile; cover?: UploadedFile } = {};
+    const files: { photo?: UploadedFile; cover?: UploadedFile; backCover?: UploadedFile; logo?: UploadedFile } = {};
     try {
       if (request.isMultipart()) {
         for await (const part of request.parts()) {
           if (part.type === "file") {
             const data = await part.toBuffer();
-            if (part.fieldname === "photo" || part.fieldname === "cover") {
+            if (part.fieldname === "photo" || part.fieldname === "cover" || part.fieldname === "backCover" || part.fieldname === "logo") {
               files[part.fieldname] = { data, fileName: part.filename, contentType: part.mimetype };
             }
           } else {

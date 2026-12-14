@@ -68,6 +68,8 @@ const schema = z.object({
   EXPIRE_EMAIL_PREFIX: z.string().default("rakibulhasan.octopidigital"),
   CHECKOUT_URL: z.string().url().default("https://authorsarc.com/authorarc-foundation-base"),
   SUPPORT_EMAIL: z.string().default("plottwist@authorsarc.com"),
+  /** Amazon affiliate tag added to every book link. */
+  AFFILIATE_TAG: z.string().default("authorsarc-20"),
   TIMEZONE: z.string().default("America/New_York"),
 });
 

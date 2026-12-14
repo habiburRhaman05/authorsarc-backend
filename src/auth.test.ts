@@ -254,26 +254,50 @@ describe("logins, author dashboard and owner panel", { skip }, () => {
     assert.equal((await getAuthor(t.app.db, "ann@example.com"))?.billingStatus, "cancelled");
   });
 
-  it("after cancelling, the author can't use the dashboard, fans, conversations or log in", async () => {
-    for (const url of ["/api/me/overview", "/api/me/fans", "/api/me/conversations", "/api/me/books"]) {
-      const res = url === "/api/me/books"
-        ? await server.inject({ method: "POST", url, headers: { ...auth(authorToken), ...json }, payload: { title: "x" } })
-        : await server.inject({ method: "GET", url, headers: auth(authorToken) });
+  it("after cancelling, the author can still log in but is locked: only the plan screen works", async () => {
+    // Every dashboard route is refused by the server, not just hidden in the page.
+    const attempts: Array<[string, string, object?]> = [
+      ["GET", "/api/me/site"], ["PUT", "/api/me/site", { values: {} }], ["GET", "/api/me/fans"], ["GET", "/api/me/conversations"],
+      ["POST", "/api/me/books", { title: "x" }], ["PUT", "/api/me/domain", { domain: "books.example.com" }], ["POST", "/api/me/cancel"],
+    ];
+    for (const [method, url, payload] of attempts) {
+      const res = await server.inject({ method: method as "GET", url, headers: payload ? { ...auth(authorToken), ...json } : auth(authorToken), ...(payload ? { payload } : {}) });
       assert.equal(res.statusCode, 403, url);
-      assert.equal((res.json() as any).cancelled, true);
+      assert.equal((res.json() as any).locked, true, url);
+      assert.equal((res.json() as any).reason, "cancelled", url);
     }
-    assert.equal((await server.inject({ method: "GET", url: "/api/auth/me", headers: auth(authorToken) })).statusCode, 403);
+    // The plan screen works and shows only the way back: no books, no fans, no site data.
+    const overview = (await server.inject({ method: "GET", url: "/api/me/overview", headers: auth(authorToken) })).json() as any;
+    assert.equal(overview.locked, true);
+    assert.equal(overview.reason, "cancelled");
+    assert.ok(overview.upgradeUrl.includes("locAnn123"));
+    assert.equal(overview.books, undefined);
+    assert.equal(overview.domain, undefined);
+    const me = (await server.inject({ method: "GET", url: "/api/auth/me", headers: auth(authorToken) })).json() as any;
+    assert.equal(me.access.locked, true);
+    // Logging in still works (so they can reach the upgrade button).
     const login = await server.inject({ method: "POST", url: "/api/auth/login", headers: json, payload: { email: "ann@example.com", password: PASSWORD } });
-    assert.equal(login.statusCode, 403);
-    assert.equal((login.json() as any).token, undefined);
+    assert.equal(login.statusCode, 200);
+    assert.ok((login.json() as any).token);
 
     // Paying again (plan-changed webhook says active) opens everything back up.
     t.ghl.subscription = { priceId: "py", status: "active" };
     forgetCurrentPlan("locAnn123");
     await server.inject({ method: "POST", url: "/hooks/plan-changed", headers: json, payload: { email: "ann@example.com" } });
-    const back = await server.inject({ method: "POST", url: "/api/auth/login", headers: json, payload: { email: "ann@example.com", password: PASSWORD } });
-    assert.equal(back.statusCode, 200);
-    authorToken = (back.json() as any).token;
+    const back = (await server.inject({ method: "GET", url: "/api/me/overview", headers: auth(authorToken) })).json() as any;
+    assert.equal(back.locked, false);
+    assert.ok(Array.isArray(back.books));
+  });
+
+  it("a trial that ran out locks the author the same way, until they pay", async () => {
+    await updateAuthor(t.app.db, "ann@example.com", { billingStatus: "trial", trialEndAt: "2020-01-01", cancelledAt: null });
+    const res = await server.inject({ method: "GET", url: "/api/me/fans", headers: auth(authorToken) });
+    assert.equal(res.statusCode, 403);
+    assert.equal((res.json() as any).reason, "trial_ended");
+    const overview = (await server.inject({ method: "GET", url: "/api/me/overview", headers: auth(authorToken) })).json() as any;
+    assert.equal(overview.locked, true);
+    await updateAuthor(t.app.db, "ann@example.com", { billingStatus: "active", trialEndAt: null });
+    assert.equal((await server.inject({ method: "GET", url: "/api/me/fans", headers: auth(authorToken) })).statusCode, 200);
   });
 
   it("owner panel: stats, author list/detail, login links, disabling a login", async () => {
@@ -294,6 +318,41 @@ describe("logins, author dashboard and owner panel", { skip }, () => {
 
     const link = (await server.inject({ method: "POST", url: "/api/owner/authors/ann@example.com/login-link", headers: ownerAuth })).json() as any;
     assert.match(link.url, /^https:\/\/site\.example\.com\/set-password\?email=ann%40example\.com&t=/);
+
+    // Owner actions: take an author away and back, set the plan period by hand, hand them back to GHL.
+    const act = (path: string, payload?: object) => server.inject({ method: "POST", url: `/api/owner/authors/ann@example.com/${path}`, headers: payload ? { ...ownerAuth, ...json } : ownerAuth, ...(payload ? { payload } : {}) });
+    assert.equal((await server.inject({ method: "POST", url: "/api/owner/authors/ann@example.com/reactivate", headers: { ...auth(authorToken), ...json }, payload: {} })).statusCode, 403, "authors cannot use owner actions");
+    assert.equal((await act("deactivate")).statusCode, 200);
+    assert.equal((await server.inject({ method: "GET", url: "/api/me/fans", headers: auth(authorToken) })).statusCode, 403);
+    assert.equal((await act("reactivate", { interval: "weekly" })).statusCode, 200, "unknown period falls back to the current one");
+    const reactivated = (await act("reactivate", { interval: "year" })).json() as any;
+    assert.deepEqual([reactivated.billingStatus, reactivated.adminManaged, reactivated.planInterval], ["active", true, "year"]);
+    const managed = (await server.inject({ method: "GET", url: "/api/me/overview", headers: auth(authorToken) })).json() as any;
+    assert.equal(managed.locked, false);
+    assert.equal(managed.bookLimit, 50, "yearly period set by hand");
+    // GHL says cancelled, but the owner manages this author: nothing changes.
+    t.ghl.subscription = { priceId: "py", status: "canceled" };
+    forgetCurrentPlan("locAnn123");
+    await server.inject({ method: "POST", url: "/hooks/plan-changed", headers: json, payload: { email: "ann@example.com" } });
+    assert.equal((await getAuthor(t.app.db, "ann@example.com"))?.billingStatus, "active");
+    assert.equal((await server.inject({ method: "GET", url: "/api/me/fans", headers: auth(authorToken) })).statusCode, 200);
+    assert.equal((await act("access", { interval: "decade" })).statusCode, 400);
+    assert.equal((await act("access", {})).statusCode, 400);
+    // Handed back to GHL: GHL is right again (cancelled), so the author is locked.
+    assert.equal((await act("access", { adminManaged: false })).statusCode, 200);
+    assert.equal((await getAuthor(t.app.db, "ann@example.com"))?.billingStatus, "cancelled");
+    assert.equal((await server.inject({ method: "GET", url: "/api/me/fans", headers: auth(authorToken) })).statusCode, 403);
+    t.ghl.subscription = { priceId: "py", status: "active" };
+    forgetCurrentPlan("locAnn123");
+    assert.equal((await act("resync", { what: "plan" })).statusCode, 200);
+    assert.equal((await act("resync", { what: "nope" })).statusCode, 400);
+    assert.equal((await getAuthor(t.app.db, "ann@example.com"))?.billingStatus, "active");
+    assert.ok([200, 409].includes((await act("retry-build")).statusCode));
+    const events = ((await server.inject({ method: "GET", url: "/api/owner/authors/ann@example.com", headers: ownerAuth })).json() as any).events.map((e: any) => e.kind);
+    assert.ok(events.includes("admin_reactivated") && events.includes("admin_deactivated") && events.includes("admin_access_changed"));
+    assert.equal((await server.inject({ method: "GET", url: "/api/owner/attention", headers: ownerAuth })).statusCode, 200);
+    const stats2 = (await server.inject({ method: "GET", url: "/api/owner/stats", headers: ownerAuth })).json() as any;
+    assert.equal(typeof stats2.locked, "number");
 
     await server.inject({ method: "POST", url: "/api/owner/authors/ann@example.com/login", headers: ownerAuth, payload: { disabled: true } });
     assert.equal((await server.inject({ method: "GET", url: "/api/me/overview", headers: auth(authorToken) })).statusCode, 401);

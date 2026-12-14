@@ -4,18 +4,22 @@ import type { AppContext } from "../context.ts";
 import { getAuthor, recordEvent, updateAuthor } from "../db/authors.ts";
 import { books, type Author } from "../db/schema.ts";
 import { customValueMap } from "./installValues.ts";
+import { affiliateLink, isAmazonUrl } from "../lib/amazon.ts";
 import { cancelAuthor } from "./lifecycle.ts";
 import { buildStatus } from "./signup.ts";
 import { amazonCover } from "../services/books.ts";
 import { currentPlanOf, type CurrentPlan } from "./plans.ts";
 import { refreshDomainStatus } from "./domainCheck.ts";
+import { accessOf } from "./access.ts";
+import { todayIn } from "../lib/dates.ts";
 
 /** Custom values the author may edit from the dashboard (same set the build writes). */
 export const EDITABLE_LABELS = [
   "Author Name", "Author Tagline", "Author Bio Short", "Author Bio Long", "Author Photo Url",
   "Book Title", "Book Subtitle", "Book Blurb Short", "Book Description Long", "Book Genre", "Book Highlights",
   "Book Cover Url", "Isbn", "Amazon Affiliate Url", "Meta Description",
-  "Social Facebook", "Social Instagram", "Social X", "Social Website",
+  "Social Facebook", "Social Instagram", "Social X", "Social Website", "Social TikTok", "Social YouTube", "Social Goodreads",
+  "Site Logo Url",
 ] as const;
 const EDITABLE = new Set<string>(EDITABLE_LABELS);
 const MAX_VALUE_LENGTH = 3000;
@@ -41,6 +45,24 @@ function siteOf(author: Author): string {
 /** Everything the author dashboard's first screen needs. */
 export async function authorOverview(app: AppContext, email: string) {
   const author = await authorOf(app, email);
+  const access = accessOf(author, todayIn(app.config.TIMEZONE, app.now()));
+  /** GHL SaaS v2 has no plan-change API: authors upgrade in their sub-account's Company Billing page. */
+  const upgradeUrl = author.locationId ? `${app.config.GHL_APP_URL.replace(/\/$/, "")}/v2/location/${author.locationId}/settings/company-billing` : null;
+  const profile = { name: author.name ?? "", email: author.email, photoUrl: author.photoUrl ?? "", tagline: author.tagline ?? "", style: author.template ?? "" };
+  if (access.locked) {
+    // Locked: only the plan and the way back. No books, fans, site or domain data leaves the server.
+    const plan = await planOf(app, author);
+    return {
+      locked: true,
+      reason: access.reason,
+      message: access.message,
+      profile,
+      billing: { status: author.billingStatus ?? "pending", trialEndsAt: author.trialEndAt, cancelledAt: author.cancelledAt, trialStartAt: author.trialStartAt, interval: plan?.interval ?? author.planInterval ?? null },
+      plan: plan ?? null,
+      upgradeUrl,
+      supportEmail: app.config.SUPPORT_EMAIL,
+    };
+  }
   const [plan, domainStatus] = await Promise.all([planOf(app, author), refreshDomainStatus(app, author)]);
   const interval = plan?.interval ?? author.planInterval ?? undefined;
   const [status, list] = await Promise.all([
@@ -48,18 +70,12 @@ export async function authorOverview(app: AppContext, email: string) {
     app.db.select().from(books).where(eq(books.authorEmail, email)).orderBy(asc(books.sortOrder), asc(books.id)),
   ]);
   return {
-    profile: {
-      name: author.name ?? "",
-      email: author.email,
-      photoUrl: author.photoUrl ?? "",
-      tagline: author.tagline ?? "",
-      style: author.template ?? "",
-    },
+    locked: false,
+    profile,
     billing: { status: author.billingStatus ?? "pending", trialEndsAt: author.trialEndAt, cancelledAt: author.cancelledAt, trialStartAt: author.trialStartAt, interval: interval ?? null },
     bookLimit: bookLimitFor(interval),
     plan: plan ?? null,
-    /** GHL SaaS v2 has no plan-change API: authors upgrade in their sub-account's Company Billing page. */
-    upgradeUrl: author.locationId ? `${app.config.GHL_APP_URL.replace(/\/$/, "")}/v2/location/${author.locationId}/settings/company-billing` : null,
+    upgradeUrl,
     domain: { name: author.customDomain ?? "", status: domainStatus },
     site: { ready: status.stage === "ready", stage: status.stage, percent: status.percent, previewUrl: status.previewUrl ?? null, hasSubAccount: Boolean(author.locationId) },
     books: list,
@@ -86,7 +102,8 @@ export async function getSiteValues(app: AppContext, email: string) {
 }
 
 export async function saveSiteValues(app: AppContext, email: string, values: Record<string, unknown>) {
-  const locationId = siteOf(await authorOf(app, email));
+  const author = await authorOf(app, email);
+  const locationId = siteOf(author);
   const ctx = { flow: "site-editor", email };
   const wanted = Object.entries(values).filter(
     (entry): entry is [string, string] => EDITABLE.has(entry[0]) && typeof entry[1] === "string",
@@ -97,10 +114,16 @@ export async function saveSiteValues(app: AppContext, email: string, values: Rec
   if (!list) throw new DashboardError(409, "Your website is still being built.");
   const result = { written: [] as string[], missingInGhl: [] as string[] };
   for (const [label, raw] of wanted) {
-    const value = raw.trim();
+    let value = raw.trim();
+    // Every Amazon link carries our affiliate tag, however the author typed it.
+    if (label === "Amazon Affiliate Url" && value !== "") value = await affiliateLink(value, { title: author.title, isbn: author.isbn }, app.config.AFFILIATE_TAG);
     const existing = list.find((entry) => entry.name === label);
     if (!existing) {
-      result.missingInGhl.push(label);
+      // A new field (e.g. TikTok) that this site doesn't have yet: create it as a custom value.
+      if (value !== "") {
+        await app.ghl.createCustomValue(locationId, label, value, ctx);
+        result.written.push(label);
+      }
       continue;
     }
     if ((existing.value ?? "") === value) continue;
@@ -120,7 +143,9 @@ export const bookSchema = z.object({
   isbn: optional(20),
   amazonUrl: optional(500).refine((v) => v === null || /^https:\/\//.test(v), "must be an https link"),
   coverUrl: optional(1000).refine((v) => v === null || /^https:\/\//.test(v), "must be an https link"),
+  backCoverUrl: optional(1000).refine((v) => v === null || /^https:\/\//.test(v), "must be an https link"),
   description: optional(2500),
+  shortDescription: optional(400),
   genre: optional(80),
   status: z.enum(["published", "preorder", "draft"]).default("published"),
   releaseDate: optional(20),
@@ -137,6 +162,8 @@ export async function planIntervalOf(app: AppContext, author: Author): Promise<s
 
 /** Live plan from GHL; keeps authors.plan_interval in step (it decides the book limit when GHL is unreachable). */
 export async function planOf(app: AppContext, author: Author): Promise<CurrentPlan | undefined> {
+  // Managed by hand by the owner: the plan period is whatever the owner set, GHL is not asked.
+  if (author.adminManaged) return undefined;
   try {
     const plan = await currentPlanOf(app, author);
     if (plan && plan.interval !== author.planInterval) await updateAuthor(app.db, author.email, { planInterval: plan.interval });
@@ -155,6 +182,8 @@ export const bookValueNames = (n: number) => ({
   subtitle: `Book ${n} Subtitle`,
   description: `Book ${n} Description`,
   coverUrl: `Book ${n} Cover Url`,
+  backCoverUrl: `Book ${n} Back Cover Url`,
+  shortDescription: `Book ${n} Short Description`,
   amazonUrl: `Book ${n} Amazon Url`,
   isbn: `Book ${n} Isbn`,
   genre: `Book ${n} Genre`,
@@ -189,6 +218,8 @@ export async function syncBookValues(app: AppContext, email: string): Promise<{ 
         [names.subtitle, book?.subtitle ?? ""],
         [names.description, (book?.description ?? "").slice(0, 3000)],
         [names.coverUrl, book?.coverUrl ?? ""],
+        [names.backCoverUrl, book?.backCoverUrl ?? ""],
+        [names.shortDescription, book?.shortDescription ?? ""],
         [names.amazonUrl, book?.amazonUrl ?? ""],
         [names.isbn, book?.isbn ?? ""],
         [names.genre, book?.genre ?? ""],
@@ -218,18 +249,17 @@ export async function syncBookValues(app: AppContext, email: string): Promise<{ 
   }
 }
 
-const AMAZON_LINK = /^https:\/\/([a-z0-9-]+\.)*(amazon\.[a-z.]+|amzn\.[a-z]+|a\.co)\//i;
-
 /** A pre-order book that newly gets an Amazon link is live; a book with an ISBN but no cover gets Amazon's cover image. */
-function normalizeBook(input: z.infer<typeof bookSchema>, hadAmazonLink = true): z.infer<typeof bookSchema> {
+async function normalizeBook(app: AppContext, input: z.infer<typeof bookSchema>, hadAmazonLink = true): Promise<z.infer<typeof bookSchema>> {
   const out = { ...input };
-  if (out.status === "preorder" && !hadAmazonLink && out.amazonUrl && AMAZON_LINK.test(out.amazonUrl)) out.status = "published";
+  if (out.amazonUrl) out.amazonUrl = await affiliateLink(out.amazonUrl, { title: out.title, isbn: out.isbn }, app.config.AFFILIATE_TAG);
+  if (out.status === "preorder" && !hadAmazonLink && out.amazonUrl && isAmazonUrl(out.amazonUrl)) out.status = "published";
   if (!out.coverUrl && out.isbn) out.coverUrl = amazonCover(out.isbn.replace(/[\s-]/g, "")) || null;
   return out;
 }
 
 export async function createBook(app: AppContext, email: string, rawInput: z.infer<typeof bookSchema>) {
-  const input = normalizeBook(rawInput);
+  const input = await normalizeBook(app, rawInput);
   const author = await authorOf(app, email);
   const existing = await app.db.select({ id: books.id }).from(books).where(eq(books.authorEmail, email));
   const interval = await planIntervalOf(app, author);
@@ -253,7 +283,7 @@ export async function createBook(app: AppContext, email: string, rawInput: z.inf
 
 export async function updateBook(app: AppContext, email: string, id: number, rawInput: z.infer<typeof bookSchema>) {
   const [before] = await app.db.select({ amazonUrl: books.amazonUrl }).from(books).where(and(eq(books.id, id), eq(books.authorEmail, email)));
-  const input = normalizeBook(rawInput, Boolean(before?.amazonUrl));
+  const input = await normalizeBook(app, rawInput, Boolean(before?.amazonUrl));
   const [row] = await app.db
     .update(books)
     .set({ ...input, updatedAt: app.now() })
@@ -303,4 +333,25 @@ export async function requestDomain(app: AppContext, email: string, raw: unknown
   await updateAuthor(app.db, email, { customDomain: text, domainStatus: "requested" });
   await recordEvent(app.db, email, "domain_requested", { domain: text });
   return { name: text, status: "requested" };
+}
+
+// ---- Image uploads from the dashboard (cover, back cover, photo, logo) ----
+
+const UPLOAD_TYPES = new Map([["image/jpeg", "jpg"], ["image/png", "png"], ["image/webp", "webp"]]);
+export const UPLOAD_KINDS = new Set(["cover", "backCover", "photo", "logo"]);
+const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+
+/** Stores an image in the media library and returns its public link; the dashboard then saves it on the book or the site. */
+export async function uploadAuthorImage(app: AppContext, email: string, kind: string, file: { data: Uint8Array; contentType: string }): Promise<{ url: string }> {
+  await authorOf(app, email);
+  if (!UPLOAD_KINDS.has(kind)) throw new DashboardError(400, "Unknown image type.");
+  const extension = UPLOAD_TYPES.get(file.contentType);
+  if (!extension) throw new DashboardError(400, "Please upload a JPG, PNG or WebP image.");
+  if (file.data.length === 0) throw new DashboardError(400, "That file is empty.");
+  if (file.data.length > MAX_UPLOAD_BYTES) throw new DashboardError(400, "That image is too large (8 MB at most).");
+  const name = `${kind}-${Date.now()}.${extension}`;
+  const result = await app.ghl.uploadMedia({ data: file.data, fileName: name, name, contentType: file.contentType }, { flow: "dashboard-upload", email });
+  if (!result.url) throw new DashboardError(503, "We couldn't store that image right now. Please try again in a minute.");
+  await recordEvent(app.db, email, "image_uploaded", { kind });
+  return { url: result.url };
 }

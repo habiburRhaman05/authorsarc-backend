@@ -61,6 +61,7 @@ export async function cancelAuthor(app: AppContext, email: string): Promise<bool
     await updateAuthor(app.db, email, {
       cancelledAt: todayIn(app.config.TIMEZONE, app.now()),
       billingStatus: "cancelled",
+      adminManaged: false,
     });
     if (author.contactId) await app.ghl.addTags(author.contactId, ["cancelled"], { flow: "cancel", email });
     await recordEvent(app.db, email, "cancelled");
@@ -128,6 +129,10 @@ export async function handleInvoicePaid(app: AppContext, body: Query): Promise<{
 export async function syncPlanState(app: AppContext, email: string): Promise<{ plan?: string; interval?: string; status?: string }> {
   const author = await getAuthor(app.db, email);
   if (!author?.locationId) return {};
+  if (author.adminManaged) {
+    await recordEvent(app.db, email, "plan_sync_skipped", { reason: "managed by admin" });
+    return {};
+  }
   try {
     forgetCurrentPlan(author.locationId);
     const plan = await currentPlanOf(app, author);
@@ -139,7 +144,7 @@ export async function syncPlanState(app: AppContext, email: string): Promise<{ p
       await cancelAuthor(app, email);
     } else if (status === "active" && billing !== "active") {
       await updateAuthor(app.db, email, { billingStatus: "active", cancelledAt: null });
-      if (billing === "cancelled") await app.queue.enqueue(JOBS.siteActive, { email, active: true });
+      if (billing === "cancelled" || author.cancelledAt) await app.queue.enqueue(JOBS.siteActive, { email, active: true });
     }
     await recordEvent(app.db, email, "plan_synced", { plan: plan.name, interval: plan.interval, status: plan.status });
     return { plan: plan.name, interval: plan.interval, status: plan.status };

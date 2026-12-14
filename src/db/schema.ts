@@ -28,6 +28,10 @@ export const authors = pgTable(
     facebook: text("facebook"),
     instagram: text("instagram"),
     twitter: text("twitter"),
+    tiktok: text("tiktok"),
+    youtube: text("youtube"),
+    goodreads: text("goodreads"),
+    logoUrl: text("logo_url"),
     extra: text("extra"),
     error: text("error"),
     aiText: text("ai_text"),
@@ -47,6 +51,8 @@ export const authors = pgTable(
     /** "month" or "year", read from the author's GHL SaaS subscription (decides the book limit). */
     planInterval: text("plan_interval"),
     domainStatus: text("domain_status"),
+    /** Set by the owner: access is managed by hand, so GHL plan messages never lock this author. */
+    adminManaged: boolean("admin_managed").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -164,7 +170,9 @@ export const books = pgTable(
     isbn: text("isbn"),
     amazonUrl: text("amazon_url"),
     coverUrl: text("cover_url"),
+    backCoverUrl: text("back_cover_url"),
     description: text("description"),
+    shortDescription: text("short_description"),
     genre: text("genre"),
     /** published | preorder | draft */
     status: text("status").notNull().default("published"),
