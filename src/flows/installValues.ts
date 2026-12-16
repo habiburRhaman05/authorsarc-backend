@@ -60,14 +60,18 @@ function baseValueMap(author: Author): Array<{ label: string; value: string }> {
     { label: "Social YouTube", value: author.youtube ?? "" },
     { label: "Social Goodreads", value: author.goodreads ?? "" },
     { label: "Site Logo Url", value: author.logoUrl ?? "" },
+    // Derived from what the author filled in (SEO, social preview, favicon).
+    { label: "Book Back Cover Url", value: String(author.signup?.["backCoverUrl"] ?? "") },
+    { label: "Meta Title", value: [author.name, author.title].filter(Boolean).join(" | ") },
+    { label: "Og Title", value: author.title && author.name ? `${author.title} by ${author.name}` : (author.title ?? author.name ?? "") },
+    { label: "Og Description", value: pick(4, author.description) },
+    { label: "Og Image Url", value: author.coverFinal || author.cover3d || "" },
+    { label: "Site Favicon Url", value: author.logoUrl ?? "" },
   ];
 }
 
-/**
- * Values added after the first site template. Older templates don't have them, so they are created in the author's
- * sub-account the first time there is something to put in them (the template then shows them when it uses the name).
- */
-export const NEW_LABELS = new Set(["Social TikTok", "Social YouTube", "Social Goodreads", "Site Logo Url", "Book Back Cover Url"]);
+/** Template values the sign-up form has no data for. A new site must not keep the template's sample text in them (the author can fill them later). */
+export const TEMPLATE_ONLY_LABELS = ["Book Quote", "Book Praise", "Book Formats", "Book Rating", "Author Fun Fact", "Author Event Photo Url", "Logo Height", "Logo Width", "Logo Font Size"];
 
 /** Longer values (e.g. a base64 photo) are skipped, same limit Make used. */
 const MAX_VALUE_LENGTH = 3000;
@@ -83,7 +87,12 @@ export interface InstallResult {
  * Writes the author's content into their sub-account's custom values (AC-3).
  * Waits (polling, not a fixed timer) until the site template has created the custom values.
  */
-export async function writeAuthorValues(app: AppContext, author: Author, locationId: string): Promise<InstallResult> {
+export async function writeAuthorValues(
+  app: AppContext,
+  author: Author,
+  locationId: string,
+  options: { newSite?: boolean } = {},
+): Promise<InstallResult> {
   const ctx = { flow: "install-values", email: author.email };
   const [featured] = await app.db.select().from(books).where(and(eq(books.authorEmail, author.email), eq(books.featured, true))).limit(1);
   const entries = customValueMap(author, featured);
@@ -99,24 +108,27 @@ export async function writeAuthorValues(app: AppContext, author: Author, locatio
     throw new Error(`Custom values for ${locationId} are not ready (site template not installed yet)`);
   }
 
+  // Names match case-insensitively ("Social Tiktok" and "Social TikTok" are the same value), so nothing is duplicated.
+  const find = (label: string) => values.find((candidate) => candidate.name.toLowerCase() === label.toLowerCase());
   const result: InstallResult = { written: [], skippedEmpty: [], missingInGhl: [], siteActive: "existing" };
   for (const entry of entries) {
+    const existing = find(entry.label);
     if (entry.value.length === 0 || entry.value.length >= MAX_VALUE_LENGTH) {
+      // Nothing to write. On a brand-new site, the template's sample text must not stay in the value.
+      if (options.newSite && existing && (existing.value ?? "") !== "") await app.ghl.updateCustomValue(locationId, existing.id, existing.name, "", ctx);
       result.skippedEmpty.push(entry.label);
       continue;
     }
-    const existing = values.find((candidate) => candidate.name === entry.label);
-    if (!existing) {
-      if (NEW_LABELS.has(entry.label)) {
-        await app.ghl.createCustomValue(locationId, entry.label, entry.value, ctx);
-        result.written.push(entry.label);
-        continue;
-      }
-      result.missingInGhl.push(entry.label);
-      continue;
-    }
-    await app.ghl.updateCustomValue(locationId, existing.id, entry.label, entry.value, ctx);
+    // Exists: update it. Missing (the template was changed since): create it.
+    if (existing) await app.ghl.updateCustomValue(locationId, existing.id, existing.name, entry.value, ctx);
+    else await app.ghl.createCustomValue(locationId, entry.label, entry.value, ctx);
     result.written.push(entry.label);
+  }
+  if (options.newSite) {
+    for (const label of TEMPLATE_ONLY_LABELS) {
+      const existing = find(label);
+      if (existing && (existing.value ?? "") !== "") await app.ghl.updateCustomValue(locationId, existing.id, existing.name, "", ctx);
+    }
   }
 
   if (!values.some((candidate) => candidate.name === "Site Active")) {

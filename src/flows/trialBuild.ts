@@ -188,7 +188,7 @@ export async function runTrialBuild(app: AppContext, jobId: string, input: Onboa
   await step("write-values", { fatal: true }, async () => {
     const author = await fresh();
     if (!author.locationId) throw new Error("No sub-account on the author record");
-    await writeAuthorValues(app, author, author.locationId);
+    await writeAuthorValues(app, author, author.locationId, { newSite: true });
   });
 
   // 5. 3D cover (needs the OpenAI key; a failure never blocks the site, same as Make).

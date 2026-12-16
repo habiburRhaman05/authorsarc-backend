@@ -60,7 +60,7 @@ export async function registerWorkers(boss: PgBoss, app: AppContext): Promise<vo
   await boss.work<{ email: string; locationId: string }>(JOBS.installValues, async (jobs) => {
     for (const job of jobs) {
       const author = await getAuthor(app.db, job.data.email);
-      if (author) await writeAuthorValues(app, author, job.data.locationId);
+      if (author) await writeAuthorValues(app, author, job.data.locationId, { newSite: true });
     }
   });
 

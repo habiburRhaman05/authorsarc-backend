@@ -3,6 +3,8 @@ import type { AppContext } from "../context.ts";
 import { findAuthorByLocation } from "../db/authors.ts";
 import { books } from "../db/schema.ts";
 import { tagAmazonUrl } from "../lib/amazon.ts";
+import { accessOf } from "./access.ts";
+import { todayIn } from "../lib/dates.ts";
 
 /** Public fields of an author's books, for the /books page embed on their GHL site. */
 export async function publicBooks(app: AppContext, locationId: string) {
@@ -27,6 +29,18 @@ export async function publicBooks(app: AppContext, locationId: string) {
       featured: row.featured,
     })),
   };
+}
+
+/**
+ * Whether an author's website may be shown. Every page of the site asks this when it loads: a cancelled or
+ * trial-ended author gets a blocker instead of their content. Unknown sub-accounts (our own template/demo site) stay on.
+ */
+export async function siteStatus(app: AppContext, locationId: string): Promise<{ active: boolean; reason: string | null }> {
+  if (!/^[A-Za-z0-9]{8,40}$/.test(locationId)) return { active: true, reason: null };
+  const author = await findAuthorByLocation(app.db, locationId);
+  if (!author) return { active: true, reason: null };
+  const access = accessOf(author, todayIn(app.config.TIMEZONE, app.now()));
+  return { active: !access.locked, reason: access.reason };
 }
 
 /**

@@ -20,6 +20,9 @@ export const EDITABLE_LABELS = [
   "Book Cover Url", "Isbn", "Amazon Affiliate Url", "Meta Description",
   "Social Facebook", "Social Instagram", "Social X", "Social Website", "Social TikTok", "Social YouTube", "Social Goodreads",
   "Site Logo Url",
+  "Book Quote", "Book Praise", "Book Formats", "Book Rating", "Author Fun Fact", "Author Event Photo Url",
+  "Meta Title", "Og Title", "Og Description", "Og Image Url", "Site Favicon Url", "Book Back Cover Url",
+  "Logo Height", "Logo Width", "Logo Font Size",
 ] as const;
 const EDITABLE = new Set<string>(EDITABLE_LABELS);
 const MAX_VALUE_LENGTH = 3000;
@@ -117,7 +120,7 @@ export async function saveSiteValues(app: AppContext, email: string, values: Rec
     let value = raw.trim();
     // Every Amazon link carries our affiliate tag, however the author typed it.
     if (label === "Amazon Affiliate Url" && value !== "") value = await affiliateLink(value, { title: author.title, isbn: author.isbn }, app.config.AFFILIATE_TAG);
-    const existing = list.find((entry) => entry.name === label);
+    const existing = list.find((entry) => entry.name.toLowerCase() === label.toLowerCase());
     if (!existing) {
       // A new field (e.g. TikTok) that this site doesn't have yet: create it as a custom value.
       if (value !== "") {

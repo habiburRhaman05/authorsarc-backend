@@ -356,13 +356,18 @@ describe("AC-3 write values", { skip }, () => {
     assert.equal(t.ghl.calls.filter((c) => c.op === "createCustomValue").length, before);
   });
 
-  it("reports template values that do not exist instead of failing", async () => {
-    t.ghl.customValueNames = ["Author Name", "Book Title"];
+  it("updates the values the template has and creates the ones it is missing (no duplicates, names match case-insensitively)", async () => {
+    t.ghl.customValueNames = ["Author Name", "book title"];
     const author = await getAuthor(t.app.db, EMAIL);
     assert.ok(author);
+    const updatesBefore = t.ghl.calls.filter((c) => c.op === "updateCustomValue").length;
+    const createsBefore = t.ghl.calls.filter((c) => c.op === "createCustomValue").length;
     const result = await writeAuthorValues(t.app, author, "loc-1");
-    assert.deepEqual(result.written.sort(), ["Author Name", "Book Title"]);
-    assert.ok(result.missingInGhl.includes("Author Tagline"));
+    assert.ok(result.written.includes("Author Name") && result.written.includes("Book Title") && result.written.includes("Author Tagline"));
+    assert.equal(result.missingInGhl.length, 0);
+    // Only the two that exist are updated (the lower-case "book title" is the same value); the rest are created.
+    assert.equal(t.ghl.calls.filter((c) => c.op === "updateCustomValue").length - updatesBefore, 2);
+    assert.ok(t.ghl.calls.filter((c) => c.op === "createCustomValue").length - createsBefore >= result.written.length - 2);
   });
 
   it("fails (to be retried) while the site template has not created its custom values yet", async () => {
