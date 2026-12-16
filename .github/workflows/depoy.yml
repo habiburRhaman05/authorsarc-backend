@@ -34,19 +34,20 @@ jobs:
                    context: .
                    push: true
                    tags: habib897/make.com-backend:latest
-            - name: Execute remote SSH commands using password
+            - name: Execute remote SSH commands using key
               uses: appleboy/ssh-action@v1
               with:
-                host: ${{ secrets.EC2HOST }}
-                username: ${{ secrets.EC2_USERNAME }}
-                password: ${{ secrets.PASSWORD }}
-                port: ${{ secrets.PORT }}
-                key: ${{ secrets.SSH_KEY }}
-                envs: ${{ secrets.ENV }}
-                script: |
-                    echo "$ENV" > ~/.env
-                    docker pull ${{ secrets.DOCKER_USERNAME }}/make.com-backend:latest
-                    docker stop make.com-backend || true
-                    docker rm make.com-backend || true
-                    docker run -d --name make.com-backend  --env-file ~/.env -p 8080:8080 ${{ secrets.DOCKER_USERNAME }}/make.com-backend:latest
-                    docker images prune -f
+                 host: ${{ secrets.EC2HOST }}
+                 username: ${{ secrets.EC2_USERNAME }}
+                 key: ${{ secrets.SSH_KEY }}
+                 port: ${{ secrets.PORT }}
+                 script: |
+                  cat << 'EOF' > ~/.env
+                  ${{ secrets.ENV }}
+                  EOF
+                  docker pull ${{ secrets.DOCKER_USERNAME }}/make.com-backend:latest
+                  docker stop make.com-backend || true
+                  docker rm make.com-backend || true
+                  docker run -d --name make.com-backend --env-file ~/.env -p 8080:8080 ${{ secrets.DOCKER_USERNAME }}/make.com-backend:latest
+                  docker image prune -f
+
