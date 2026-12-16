@@ -5,6 +5,7 @@ import { runTrialBuild, markBuildFailed } from "./flows/trialBuild.ts";
 import { applySiteActive, cleanupUnpaid, expireTrials } from "./flows/lifecycle.ts";
 import { makeCover3d } from "./flows/cover3d.ts";
 import { writeAuthorValues } from "./flows/installValues.ts";
+import { writePageLinks } from "./flows/pageLinks.ts";
 import { getAuthor } from "./db/authors.ts";
 import type { OnboardingInput } from "./flows/onboarding.ts";
 
@@ -60,7 +61,9 @@ export async function registerWorkers(boss: PgBoss, app: AppContext): Promise<vo
   await boss.work<{ email: string; locationId: string }>(JOBS.installValues, async (jobs) => {
     for (const job of jobs) {
       const author = await getAuthor(app.db, job.data.email);
-      if (author) await writeAuthorValues(app, author, job.data.locationId, { newSite: true });
+      if (!author) continue;
+      await writeAuthorValues(app, author, job.data.locationId, { newSite: true });
+      await writePageLinks(app, job.data.locationId, author.email).catch((error) => app.log.warn({ message: String(error) }, "page links failed"));
     }
   });
 

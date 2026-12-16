@@ -9,6 +9,7 @@ import { aiPart, amazonAffiliateLink, extractAsin } from "../lib/text.ts";
 import type { BookFacts } from "../services/books.ts";
 import { makeCover3d } from "./cover3d.ts";
 import { writeAuthorValues } from "./installValues.ts";
+import { writePageLinks } from "./pageLinks.ts";
 import type { OnboardingInput } from "./onboarding.ts";
 
 const nz = (value: string): string | null => (value === "" ? null : value);
@@ -219,6 +220,12 @@ export async function runTrialBuild(app: AppContext, jobId: string, input: Onboa
       : accountUrl(app.config.PUBLIC_BASE_URL, email, app.config.LINK_SECRET);
     state.previewUrl = link;
     await app.ghl.updateContact(input.contactId, { companyName: link }, ctx);
+  });
+
+  // The template's menu and buttons open THIS site's pages (each site has its own page ids).
+  await step("page-links", { fatal: false }, async () => {
+    const author = await fresh();
+    await writePageLinks(app, author.locationId ?? "", email);
   });
 
   // 7. Create the author's login and store the temporary password on the contact for the welcome email.

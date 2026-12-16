@@ -30,6 +30,7 @@ export interface FakeGhl extends GhlPort {
   messages: Record<string, ConversationMessage[]>;
   pagesAfterPolls: number;
   pagePolls: number;
+  pages: Array<{ id: string; name: string }>;
   failOn: Set<string>;
   plans: RawPlan[];
   subscription: { priceId: string; status: string } | undefined;
@@ -55,6 +56,15 @@ export function fakeGhl(): FakeGhl {
     messages: {},
     pagesAfterPolls: 0,
     pagePolls: 0,
+    pages: [
+      { id: "page-1", name: "AuthorsARC-Creative-Home" },
+      { id: "page-2", name: "AuthorsARC-Creative-About-The-Book" },
+      { id: "page-3", name: "AuthorsARC-Creative-About-The-Author" },
+      { id: "page-4", name: "books" },
+      { id: "page-5", name: "AuthorsARC-Creative-Contact" },
+      { id: "page-6", name: "AuthorsARC-Creative-Privacy-Policy" },
+      { id: "page-7", name: "AuthorsARC-Creative-Terms" },
+    ],
     failOn: new Set(),
     plans: [],
     subscription: undefined,
@@ -148,6 +158,11 @@ export function fakeGhl(): FakeGhl {
       record("listFunnelPageIds");
       fake.pagePolls++;
       return fake.pagePolls > fake.pagesAfterPolls ? ["page-1", "page-2"] : [];
+    },
+    async listFunnelPages() {
+      record("listFunnelPages");
+      fake.pagePolls++;
+      return fake.pagePolls > fake.pagesAfterPolls ? fake.pages : [];
     },
     async createLocationAdminUser(user) {
       record("createLocationAdminUser", { ...user, password: "<hidden>" });

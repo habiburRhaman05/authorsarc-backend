@@ -92,6 +92,8 @@ export interface GhlPort {
   createCustomValue(locationId: string, name: string, value: string, ctx: GhlContext): Promise<void>;
   setSiteActive(locationId: string, active: boolean, ctx: GhlContext): Promise<"updated" | "created" | "no-access">;
   listFunnelPageIds(locationId: string, ctx: GhlContext): Promise<string[]>;
+  /** The same pages with their names (home page first), to work out each site's own page links. */
+  listFunnelPages(locationId: string, ctx: GhlContext): Promise<Array<{ id: string; name: string }>>;
   createLocationAdminUser(
     user: { firstName: string; lastName: string; email: string; password: string; locationId: string },
     ctx: GhlContext,
@@ -376,6 +378,10 @@ export class GhlApi implements GhlPort {
  * the funnel ("AuthorsARC Classic Template"), otherwise the first that is not About / Contact / Privacy / Terms.
  */
   async listFunnelPageIds(locationId: string, ctx: GhlContext): Promise<string[]> {
+    return (await this.listFunnelPages(locationId, ctx)).map((page) => page.id);
+  }
+
+  async listFunnelPages(locationId: string, ctx: GhlContext): Promise<Array<{ id: string; name: string }>> {
     const funnels = await this.#client.request<FunnelList>({
       method: "GET",
       path: "/funnels/funnel/list",
@@ -405,7 +411,7 @@ export class GhlApi implements GhlPort {
     const home =
       pagesOf.find((page) => funnelName !== "" && page.name.toLowerCase() === funnelName) ??
       pagesOf.find((page) => !/about|contact|privacy|terms/i.test(page.name));
-    return [...(home ? [home] : []), ...pagesOf.filter((page) => page !== home)].map((page) => page.id);
+    return [...(home ? [home] : []), ...pagesOf.filter((page) => page !== home)];
   }
 
   /** Creates the author's login for their own sub-account. Returns the HTTP status (non-2xx is tolerated). */
