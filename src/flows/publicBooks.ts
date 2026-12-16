@@ -24,6 +24,7 @@ export async function publicBooks(app: AppContext, locationId: string) {
       genre: row.genre ?? "",
       status: row.status,
       releaseDate: row.releaseDate ?? "",
+      featured: row.featured,
     })),
   };
 }

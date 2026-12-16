@@ -108,6 +108,7 @@ const STATEMENTS = [
   `create index if not exists books_author_idx on books (author_email, sort_order)`,
   `alter table books add column if not exists back_cover_url text`,
   `alter table books add column if not exists short_description text`,
+  `alter table books add column if not exists featured boolean not null default false`,
 ];
 
 export async function initDatabase(pool: Pool): Promise<void> {

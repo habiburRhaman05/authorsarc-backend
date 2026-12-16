@@ -123,6 +123,27 @@ describe("logins, author dashboard and owner panel", { skip }, () => {
     assert.equal((await server.inject({ method: "DELETE", url: `/api/me/books/${id}`, headers: auth(authorToken) })).statusCode, 200);
   });
 
+  it("an author picks one featured book; only theirs, only one at a time, and it drives the site values", async () => {
+    const a = (await server.inject({ method: "POST", url: "/api/me/books", headers: auth(authorToken), payload: { title: "Feature One", status: "published", description: "First story." } })).json() as any;
+    const b = (await server.inject({ method: "POST", url: "/api/me/books", headers: auth(authorToken), payload: { title: "Feature Two", status: "published", shortDescription: "Second blurb.", description: "Second long story." } })).json() as any;
+    const pick = await server.inject({ method: "PUT", url: `/api/me/books/${b.book.id}/feature`, headers: auth(authorToken) });
+    assert.equal(pick.statusCode, 200);
+    const pick2 = await server.inject({ method: "PUT", url: `/api/me/books/${a.book.id}/feature`, headers: auth(authorToken) });
+    assert.equal(pick2.statusCode, 200);
+    const mine = (await server.inject({ method: "GET", url: "/api/me/overview", headers: auth(authorToken) })).json() as any;
+    const flagged = (mine.books as Array<{ id: number; featured: boolean }>).filter((x) => x.featured);
+    assert.deepEqual(flagged.map((x) => x.id), [a.book.id]);
+    // Another author cannot feature it.
+    const otherToken = await issueSetupToken(t.app.db, "lock@example.com", { role: "author", now: t.app.now() });
+    const other = (await server.inject({ method: "POST", url: "/api/auth/set-password", headers: json, payload: { email: "lock@example.com", token: otherToken, password: PASSWORD } })).json() as any;
+    assert.equal((await server.inject({ method: "PUT", url: `/api/me/books/${b.book.id}/feature`, headers: auth(other.token) })).statusCode, 404);
+    // Deleting the featured book promotes another, so something is always highlighted.
+    assert.equal((await server.inject({ method: "DELETE", url: `/api/me/books/${a.book.id}`, headers: auth(authorToken) })).statusCode, 200);
+    const after = (await server.inject({ method: "GET", url: "/api/me/overview", headers: auth(authorToken) })).json() as any;
+    assert.equal((after.books as Array<{ featured: boolean }>).filter((x) => x.featured).length, 1);
+    await server.inject({ method: "DELETE", url: `/api/me/books/${b.book.id}`, headers: auth(authorToken) });
+  });
+
   it("monthly plan allows 3 books, yearly unlimited; books are written to custom values", async () => {
     t.ghl.plans = [{ planId: "p1", title: "Basic", prices: [{ id: "pm", billingInterval: "month", amount: 9.97, currency: "USD" }, { id: "py", billingInterval: "year", amount: 99.7, currency: "USD" }] }];
     t.ghl.subscription = { priceId: "pm", status: "trialing" };

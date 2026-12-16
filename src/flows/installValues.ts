@@ -1,10 +1,39 @@
 import { JOBS, pollUntil, type AppContext } from "../context.ts";
+import { and, eq } from "drizzle-orm";
 import { findAuthorByLocation, recordEvent } from "../db/authors.ts";
-import type { Author } from "../db/schema.ts";
+import { books, type Author, type Book } from "../db/schema.ts";
 import { aiPart } from "../lib/text.ts";
 
-/** GHL custom value label -> author value. These are the values the website template displays. */
-export function customValueMap(author: Author): Array<{ label: string; value: string }> {
+/** The custom values the author's featured (highlighted) book controls: the hero and the About the Book page read these. */
+export const FEATURED_LABELS = [
+  "Book Title", "Book Subtitle", "Book Genre", "Isbn", "Book Cover Url", "Book Back Cover Url", "Amazon Affiliate Url", "Book Blurb Short", "Book Description Long",
+];
+
+/** True when the featured book is a different book than the one the author signed up with (whose values come from the signup). */
+export const overridesSignupBook = (author: Author, featured: Book | undefined): featured is Book =>
+  featured !== undefined && featured.title.trim().toLowerCase() !== (author.title ?? "").trim().toLowerCase();
+
+/** GHL custom value label -> author value. These are the values the website template displays. A different featured book replaces the book fields. */
+export function customValueMap(author: Author, featured?: Book): Array<{ label: string; value: string }> {
+  const entries = baseValueMap(author);
+  if (!overridesSignupBook(author, featured)) return entries;
+  const own: Record<string, string> = {
+    "Book Title": featured.title,
+    "Book Subtitle": featured.subtitle ?? "",
+    "Book Genre": featured.genre ?? "",
+    "Isbn": featured.isbn ?? "",
+    "Book Cover Url": featured.coverUrl ?? "",
+    "Book Back Cover Url": featured.backCoverUrl ?? "",
+    "Amazon Affiliate Url": featured.amazonUrl ?? "",
+    "Book Blurb Short": featured.shortDescription || featured.description || "",
+    "Book Description Long": featured.description || featured.shortDescription || "",
+  };
+  const out = entries.map((entry) => (entry.label in own ? { label: entry.label, value: own[entry.label] ?? "" } : entry));
+  for (const [label, value] of Object.entries(own)) if (!out.some((entry) => entry.label === label)) out.push({ label, value });
+  return out;
+}
+
+function baseValueMap(author: Author): Array<{ label: string; value: string }> {
   const ai = author.aiText;
   const pick = (part: number, fallback: string | null): string => aiPart(ai, part) || (fallback ?? "");
   return [
@@ -38,7 +67,7 @@ export function customValueMap(author: Author): Array<{ label: string; value: st
  * Values added after the first site template. Older templates don't have them, so they are created in the author's
  * sub-account the first time there is something to put in them (the template then shows them when it uses the name).
  */
-export const NEW_LABELS = new Set(["Social TikTok", "Social YouTube", "Social Goodreads", "Site Logo Url"]);
+export const NEW_LABELS = new Set(["Social TikTok", "Social YouTube", "Social Goodreads", "Site Logo Url", "Book Back Cover Url"]);
 
 /** Longer values (e.g. a base64 photo) are skipped, same limit Make used. */
 const MAX_VALUE_LENGTH = 3000;
@@ -56,7 +85,8 @@ export interface InstallResult {
  */
 export async function writeAuthorValues(app: AppContext, author: Author, locationId: string): Promise<InstallResult> {
   const ctx = { flow: "install-values", email: author.email };
-  const entries = customValueMap(author);
+  const [featured] = await app.db.select().from(books).where(and(eq(books.authorEmail, author.email), eq(books.featured, true))).limit(1);
+  const entries = customValueMap(author, featured);
 
   const values = await pollUntil(
     async () => {

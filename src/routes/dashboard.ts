@@ -9,7 +9,7 @@ import {
   cancelMySubscription,
   createBook,
   DashboardError,
-  deleteBook,
+  deleteBook, setFeaturedBook,
   getSiteValues,
   UPLOAD_KINDS,
   uploadAuthorImage,
@@ -209,6 +209,7 @@ export function registerDashboardRoutes(server: FastifyInstance, app: AppContext
   server.put("/api/me/domain", as("author", async (user, request, reply) => reply.send(await requestDomain(app, user.email, ((request.body ?? {}) as Params)["domain"]))));
   server.post("/api/me/books", as("author", async (user, request, reply) => reply.code(201).send({ book: await createBook(app, user.email, bookBody(request)) })));
   server.put("/api/me/books/:id", as("author", async (user, request, reply) => reply.send({ book: await updateBook(app, user.email, bookId(request), bookBody(request)) })));
+  server.put("/api/me/books/:id/feature", as("author", async (user, request, reply) => reply.send(await setFeaturedBook(app, user.email, bookId(request)))));
   server.delete(
     "/api/me/books/:id",
     as("author", async (user, request, reply) => {

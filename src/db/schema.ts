@@ -178,6 +178,8 @@ export const books = pgTable(
     status: text("status").notNull().default("published"),
     releaseDate: text("release_date"),
     sortOrder: integer("sort_order").notNull().default(0),
+    /** The author's highlighted book: shown in the site hero and on the About the Book page. At most one per author. */
+    featured: boolean("featured").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

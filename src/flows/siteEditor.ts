@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { AppContext } from "../context.ts";
 import { getAuthor, recordEvent, updateAuthor } from "../db/authors.ts";
 import { books, type Author } from "../db/schema.ts";
-import { customValueMap } from "./installValues.ts";
+import { customValueMap, FEATURED_LABELS, overridesSignupBook } from "./installValues.ts";
 import { affiliateLink, isAmazonUrl } from "../lib/amazon.ts";
 import { cancelAuthor } from "./lifecycle.ts";
 import { buildStatus } from "./signup.ts";
@@ -197,13 +197,18 @@ const BOOKS_COUNT = "Books Count";
  * Writes every book into the author's sub-account custom values ("Book 1 Title", ...), creating values
  * that don't exist yet and clearing slots of removed books. Never throws: the book is saved in our DB either way.
  */
-export async function syncBookValues(app: AppContext, email: string): Promise<{ written: number; error?: string }> {
+export async function syncBookValues(
+  app: AppContext,
+  email: string,
+  options: { applyFeatured?: boolean } = {},
+): Promise<{ written: number; error?: string }> {
   const author = await getAuthor(app.db, email);
   if (!author?.locationId) return { written: 0, error: "no sub-account yet" };
   const locationId = author.locationId;
   const ctx = { flow: "books", email };
   try {
     const list = await app.db.select().from(books).where(eq(books.authorEmail, email)).orderBy(asc(books.sortOrder), asc(books.id));
+    const featured = list.find((book) => book.featured);
     const existing = (await app.ghl.listCustomValues(locationId, ctx)) ?? [];
     const byName = new Map(existing.map((entry) => [entry.name, entry]));
     const previous = Number.parseInt(byName.get(BOOKS_COUNT)?.value ?? "", 10);
@@ -227,6 +232,13 @@ export async function syncBookValues(app: AppContext, email: string): Promise<{ 
         [names.releaseDate, book?.releaseDate ?? ""],
       );
     }
+
+    // The featured book drives the hero and the About the Book page (their template values). A different book than the
+    // signup one replaces them whenever books change; picking one explicitly (applyFeatured) also restores the signup book's.
+    if (featured && (options.applyFeatured || overridesSignupBook(author, featured))) {
+      for (const entry of customValueMap(author, featured)) if (FEATURED_LABELS.includes(entry.label)) wanted.push([entry.label, entry.value.slice(0, 3000)]);
+    }
+    wanted.push(["Featured Book Number", featured ? String(list.indexOf(featured) + 1) : ""]);
 
     let written = 0;
     for (const [name, value] of wanted) {
@@ -295,10 +307,29 @@ export async function updateBook(app: AppContext, email: string, id: number, raw
 }
 
 export async function deleteBook(app: AppContext, email: string, id: number): Promise<void> {
-  const rows = await app.db.delete(books).where(and(eq(books.id, id), eq(books.authorEmail, email))).returning({ id: books.id });
+  const rows = await app.db.delete(books).where(and(eq(books.id, id), eq(books.authorEmail, email))).returning({ id: books.id, featured: books.featured });
   if (rows.length === 0) throw new DashboardError(404, "Book not found.");
   await recordEvent(app.db, email, "book_deleted", { id });
+  // The highlighted book was removed: the first remaining one takes its place so the site always highlights something.
+  if (rows[0]?.featured) {
+    const [next] = await app.db.select({ id: books.id }).from(books).where(eq(books.authorEmail, email)).orderBy(asc(books.sortOrder), asc(books.id)).limit(1);
+    if (next) {
+      await setFeaturedBook(app, email, next.id);
+      return;
+    }
+  }
   await syncBookValues(app, email);
+}
+
+/** Makes one book the author's highlighted book (hero + About the Book on the site). Only one at a time. */
+export async function setFeaturedBook(app: AppContext, email: string, id: number) {
+  const [target] = await app.db.select({ id: books.id }).from(books).where(and(eq(books.id, id), eq(books.authorEmail, email)));
+  if (!target) throw new DashboardError(404, "Book not found.");
+  await app.db.update(books).set({ featured: false }).where(and(eq(books.authorEmail, email), eq(books.featured, true)));
+  const [row] = await app.db.update(books).set({ featured: true, updatedAt: app.now() }).where(and(eq(books.id, id), eq(books.authorEmail, email))).returning();
+  await recordEvent(app.db, email, "book_featured", { id });
+  const sync = await syncBookValues(app, email, { applyFeatured: true });
+  return { book: row, synced: !sync.error };
 }
 
 // ---- Fans (contacts in the author's own sub-account, read-only) ----
