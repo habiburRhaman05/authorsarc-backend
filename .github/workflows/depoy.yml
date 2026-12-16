@@ -41,6 +41,7 @@ jobs:
                 username: ${{ secrets.EC2_USERNAME }}
                 password: ${{ secrets.PASSWORD }}
                 port: ${{ secrets.PORT }}
+                key: ${{ secrets.SSH_KEY }}
                 envs: ${{ secrets.ENV }}
                 script: |
                     echo "$ENV" > ~/.env
