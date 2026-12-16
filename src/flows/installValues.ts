@@ -114,8 +114,12 @@ export async function writeAuthorValues(
   for (const entry of entries) {
     const existing = find(entry.label);
     if (entry.value.length === 0 || entry.value.length >= MAX_VALUE_LENGTH) {
-      // Nothing to write. On a brand-new site, the template's sample text must not stay in the value.
-      if (options.newSite && existing && (existing.value ?? "") !== "") await app.ghl.updateCustomValue(locationId, existing.id, existing.name, "", ctx);
+      // Nothing to write. On a brand-new site the value must still exist (an unknown value would show as raw text
+      // in the page) and the template's sample text must not stay in it.
+      if (options.newSite) {
+        if (!existing) await app.ghl.createCustomValue(locationId, entry.label, "", ctx);
+        else if ((existing.value ?? "") !== "") await app.ghl.updateCustomValue(locationId, existing.id, existing.name, "", ctx);
+      }
       result.skippedEmpty.push(entry.label);
       continue;
     }
@@ -127,7 +131,8 @@ export async function writeAuthorValues(
   if (options.newSite) {
     for (const label of TEMPLATE_ONLY_LABELS) {
       const existing = find(label);
-      if (existing && (existing.value ?? "") !== "") await app.ghl.updateCustomValue(locationId, existing.id, existing.name, "", ctx);
+      if (!existing) await app.ghl.createCustomValue(locationId, label, "", ctx);
+      else if ((existing.value ?? "") !== "") await app.ghl.updateCustomValue(locationId, existing.id, existing.name, "", ctx);
     }
   }
 
