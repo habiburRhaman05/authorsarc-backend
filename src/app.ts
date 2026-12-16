@@ -319,7 +319,7 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
   server.get("/admin/plans", async (request, reply) => {
     if (!(await adminAllowed(app, request, isAdmin))) return reply.code(401).send({ error: "unauthorized" });
     try {
-      return await reply.header("cache-control", "no-store").send({ plans: await getPlans(app) });
+      return await reply.header("cache-control", "no-store").send({ plans: await getPlans(app, { everyPlan: true }) });
     } catch {
       return reply.code(502).send({ error: "plans unavailable" });
     }

@@ -134,9 +134,34 @@ export async function currentPlanOf(app: AppContext, author: Author): Promise<Cu
   return plan;
 }
 
-export async function getPlans(app: AppContext, options: { email?: string | undefined } = {}): Promise<PublicPlan[]> {
-  const [raw, links] = await Promise.all([livePlans(app), app.db.select().from(planLinks)]);
+/**
+ * Two GHL plans of one style (e.g. an updated "Basic (Creative)" next to the old one): the public list shows
+ * only the newest one that has a payment link, so the old one steps aside as soon as the new one can be bought.
+ * GHL plan ids grow with time, so the larger id is the newer plan.
+ */
+function onePlanPerStyle(plans: RawPlan[], hasLink: (plan: RawPlan) => boolean): RawPlan[] {
+  const styleOf = (plan: RawPlan): string => (/\(([^)]+)\)/.exec(plan.title)?.[1] ?? plan.title).trim().toLowerCase();
+  const winner = new Map<string, RawPlan>();
+  for (const plan of plans) {
+    const key = styleOf(plan);
+    const best = winner.get(key);
+    if (!best) {
+      winner.set(key, plan);
+      continue;
+    }
+    const [a, b] = [hasLink(plan), hasLink(best)];
+    if ((a && !b) || (a === b && plan.planId > best.planId)) winner.set(key, plan);
+  }
+  return plans.filter((plan) => winner.get(styleOf(plan)) === plan);
+}
+
+export async function getPlans(
+  app: AppContext,
+  options: { email?: string | undefined; everyPlan?: boolean } = {},
+): Promise<PublicPlan[]> {
+  const [all, links] = await Promise.all([livePlans(app), app.db.select().from(planLinks)]);
   const byKey = new Map(links.map((row) => [`${row.planId}:${row.interval}`, row.paymentUrl]));
+  const raw = options.everyPlan ? all : onePlanPerStyle(all, (plan) => byKey.has(`${plan.planId}:month`) || byKey.has(`${plan.planId}:year`));
   return raw
     .slice()
     .sort((a, b) => (a.planLevel ?? 0) - (b.planLevel ?? 0))

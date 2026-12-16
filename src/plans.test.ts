@@ -142,6 +142,24 @@ describe("plans API", { skip }, () => {
     assert.equal(none.stage, "unknown");
   });
 
+  it("an updated plan of the same style replaces the old one on the public list once it has a link", async () => {
+    t.ghl.plans = [plan("6aaaaaaaaa", "Basic (Creative)", 0), plan("6bbbbbbbbb", "updated  Basic (Creative)", 1)];
+    const link = (id: string) =>
+      server.inject({
+        method: "PUT",
+        url: `/admin/plan-links/${id}`,
+        headers: { "x-admin-key": ADMIN, "content-type": "application/json" },
+        payload: { interval: "month", paymentUrl: `https://pay.example.com/${id}` },
+      });
+    const names = async () => ((await server.inject({ method: "GET", url: "/api/plans" })).json() as any).plans.map((p: any) => p.id);
+    await link("6aaaaaaaaa");
+    assert.deepEqual(await names(), ["6aaaaaaaaa"], "the new plan has no link yet, so the old one stays");
+    await link("6bbbbbbbbb");
+    assert.deepEqual(await names(), ["6bbbbbbbbb"], "the newer plan wins once it can be bought");
+    const admin = (await server.inject({ method: "GET", url: "/admin/plans", headers: { "x-admin-key": ADMIN } })).json() as any;
+    assert.equal(admin.plans.length, 2, "the owner panel still lists both");
+  });
+
   it("answers 502 when GHL is down and nothing is cached", async () => {
     t.ghl.failOn.add("listPlans");
     const res = await server.inject({ method: "GET", url: "/api/plans" });
