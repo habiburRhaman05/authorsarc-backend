@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { findAuthorByLocation, recordEvent } from "../db/authors.ts";
 import { books, type Author, type Book } from "../db/schema.ts";
 import { aiPart } from "../lib/text.ts";
+import { socialUrl } from "../lib/links.ts";
 
 /** The custom values the author's featured (highlighted) book controls: the hero and the About the Book page read these. */
 export const FEATURED_LABELS = [
@@ -52,13 +53,13 @@ function baseValueMap(author: Author): Array<{ label: string; value: string }> {
     { label: "Isbn", value: author.isbn ?? "" },
     { label: "Amazon Affiliate Url", value: author.amazonLink ?? "" },
     { label: "Meta Description", value: pick(6, author.description) },
-    { label: "Social Facebook", value: author.facebook ?? "" },
-    { label: "Social Instagram", value: author.instagram ?? "" },
-    { label: "Social X", value: author.twitter ?? "" },
-    { label: "Social Website", value: author.website ?? "" },
-    { label: "Social TikTok", value: author.tiktok ?? "" },
-    { label: "Social YouTube", value: author.youtube ?? "" },
-    { label: "Social Goodreads", value: author.goodreads ?? "" },
+    { label: "Social Facebook", value: socialUrl("Social Facebook", author.facebook ?? "") },
+    { label: "Social Instagram", value: socialUrl("Social Instagram", author.instagram ?? "") },
+    { label: "Social X", value: socialUrl("Social X", author.twitter ?? "") },
+    { label: "Social Website", value: socialUrl("Social Website", author.website ?? "") },
+    { label: "Social TikTok", value: socialUrl("Social TikTok", author.tiktok ?? "") },
+    { label: "Social YouTube", value: socialUrl("Social YouTube", author.youtube ?? "") },
+    { label: "Social Goodreads", value: socialUrl("Social Goodreads", author.goodreads ?? "") },
     { label: "Site Logo Url", value: author.logoUrl ?? "" },
     // Derived from what the author filled in (SEO, social preview, favicon).
     { label: "Book Back Cover Url", value: String(author.signup?.["backCoverUrl"] ?? "") },

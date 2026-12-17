@@ -12,6 +12,7 @@ import { currentPlanOf, type CurrentPlan } from "./plans.ts";
 import { refreshDomainStatus } from "./domainCheck.ts";
 import { accessOf } from "./access.ts";
 import { todayIn } from "../lib/dates.ts";
+import { socialUrl } from "../lib/links.ts";
 
 /** Custom values the author may edit from the dashboard (same set the build writes). */
 export const EDITABLE_LABELS = [
@@ -119,6 +120,7 @@ export async function saveSiteValues(app: AppContext, email: string, values: Rec
   for (const [label, raw] of wanted) {
     let value = raw.trim();
     // Every Amazon link carries our affiliate tag, however the author typed it.
+    if (/^social /i.test(label)) value = socialUrl(label, value);
     if (label === "Amazon Affiliate Url" && value !== "") value = await affiliateLink(value, { title: author.title, isbn: author.isbn }, app.config.AFFILIATE_TAG);
     const existing = list.find((entry) => entry.name.toLowerCase() === label.toLowerCase());
     if (!existing) {
@@ -372,7 +374,7 @@ export async function requestDomain(app: AppContext, email: string, raw: unknown
 // ---- Image uploads from the dashboard (cover, back cover, photo, logo) ----
 
 const UPLOAD_TYPES = new Map([["image/jpeg", "jpg"], ["image/png", "png"], ["image/webp", "webp"]]);
-export const UPLOAD_KINDS = new Set(["cover", "backCover", "photo", "logo"]);
+export const UPLOAD_KINDS = new Set(["cover", "backCover", "photo", "logo", "favicon", "ogImage"]);
 const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
 
 /** Stores an image in the media library and returns its public link; the dashboard then saves it on the book or the site. */
