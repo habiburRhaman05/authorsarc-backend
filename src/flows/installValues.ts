@@ -72,7 +72,7 @@ function baseValueMap(author: Author): Array<{ label: string; value: string }> {
 }
 
 /** Template values the sign-up form has no data for. A new site must not keep the template's sample text in them (the author can fill them later). */
-export const TEMPLATE_ONLY_LABELS = ["Book Quote", "Book Praise", "Book Formats", "Book Rating", "Author Fun Fact", "Author Event Photo Url", "Logo Height", "Logo Width", "Logo Font Size"];
+export const TEMPLATE_ONLY_LABELS = ["Book Quote", "Book Praise", "Book Formats", "Book Rating", "Author Fun Fact", "Author Event Photo Url", "Logo Height", "Logo Width", "Logo Font Size", "Agency Name", "Agency Email", "Press Email"];
 
 /** Longer values (e.g. a base64 photo) are skipped, same limit Make used. */
 const MAX_VALUE_LENGTH = 3000;

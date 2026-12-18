@@ -1,7 +1,7 @@
 import { asc, eq } from "drizzle-orm";
 import type { AppContext } from "../context.ts";
 import { findAuthorByLocation } from "../db/authors.ts";
-import { books } from "../db/schema.ts";
+import { books, reviews } from "../db/schema.ts";
 import { tagAmazonUrl } from "../lib/amazon.ts";
 import { accessOf } from "./access.ts";
 import { todayIn } from "../lib/dates.ts";
@@ -29,6 +29,15 @@ export async function publicBooks(app: AppContext, locationId: string) {
       featured: row.featured,
     })),
   };
+}
+
+/** Public reviews of an author's books, for the praise sections of their GHL site. */
+export async function publicReviews(app: AppContext, locationId: string) {
+  if (!/^[A-Za-z0-9]{8,40}$/.test(locationId)) return undefined;
+  const author = await findAuthorByLocation(app.db, locationId);
+  if (!author || author.cancelledAt) return undefined;
+  const rows = await app.db.select().from(reviews).where(eq(reviews.authorEmail, author.email)).orderBy(asc(reviews.sortOrder), asc(reviews.id));
+  return { reviews: rows.map((row) => ({ quote: row.quote, name: row.name, source: row.source ?? "", rating: row.rating ?? 0 })) };
 }
 
 /**

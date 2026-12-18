@@ -2,7 +2,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { AppContext } from "../context.ts";
 import { getAuthor, recordEvent, updateAuthor } from "../db/authors.ts";
-import { books, type Author } from "../db/schema.ts";
+import { books, reviews, type Author } from "../db/schema.ts";
 import { customValueMap, FEATURED_LABELS, overridesSignupBook } from "./installValues.ts";
 import { affiliateLink, isAmazonUrl } from "../lib/amazon.ts";
 import { cancelAuthor } from "./lifecycle.ts";
@@ -24,6 +24,7 @@ export const EDITABLE_LABELS = [
   "Book Quote", "Book Praise", "Book Formats", "Book Rating", "Author Fun Fact", "Author Event Photo Url",
   "Meta Title", "Og Title", "Og Description", "Og Image Url", "Site Favicon Url", "Book Back Cover Url",
   "Logo Height", "Logo Width", "Logo Font Size",
+  "Agency Name", "Agency Email", "Press Email",
 ] as const;
 const EDITABLE = new Set<string>(EDITABLE_LABELS);
 const MAX_VALUE_LENGTH = 3000;
@@ -335,6 +336,46 @@ export async function setFeaturedBook(app: AppContext, email: string, id: number
   await recordEvent(app.db, email, "book_featured", { id });
   const sync = await syncBookValues(app, email, { applyFeatured: true });
   return { book: row, synced: !sync.error };
+}
+
+// ---- Reviews (praise shown on the site, rendered from /api/public/reviews like the book list) ----
+
+export const reviewSchema = z.object({
+  quote: z.string().trim().min(1).max(1200),
+  name: z.string().trim().min(1).max(120),
+  source: optional(160),
+  rating: z.number().int().min(1).max(5).nullish().transform((v) => v ?? null),
+  sortOrder: z.number().int().min(0).max(1000).optional(),
+});
+export const MAX_REVIEWS = 30;
+
+export async function listReviews(app: AppContext, email: string) {
+  return app.db.select().from(reviews).where(eq(reviews.authorEmail, email)).orderBy(asc(reviews.sortOrder), asc(reviews.id));
+}
+
+export async function createReview(app: AppContext, email: string, input: z.infer<typeof reviewSchema>) {
+  await authorOf(app, email);
+  const existing = await app.db.select({ id: reviews.id }).from(reviews).where(eq(reviews.authorEmail, email));
+  if (existing.length >= MAX_REVIEWS) throw new DashboardError(403, `You can have up to ${MAX_REVIEWS} reviews.`);
+  const [row] = await app.db.insert(reviews).values({ ...input, authorEmail: email, sortOrder: input.sortOrder ?? existing.length }).returning();
+  await recordEvent(app.db, email, "review_added", { id: row?.id });
+  return row;
+}
+
+export async function updateReview(app: AppContext, email: string, id: number, input: z.infer<typeof reviewSchema>) {
+  const [row] = await app.db
+    .update(reviews)
+    .set({ ...input, updatedAt: app.now() })
+    .where(and(eq(reviews.id, id), eq(reviews.authorEmail, email)))
+    .returning();
+  if (!row) throw new DashboardError(404, "Review not found.");
+  return row;
+}
+
+export async function deleteReview(app: AppContext, email: string, id: number): Promise<void> {
+  const rows = await app.db.delete(reviews).where(and(eq(reviews.id, id), eq(reviews.authorEmail, email))).returning({ id: reviews.id });
+  if (rows.length === 0) throw new DashboardError(404, "Review not found.");
+  await recordEvent(app.db, email, "review_deleted", { id });
 }
 
 // ---- Fans (contacts in the author's own sub-account, read-only) ----

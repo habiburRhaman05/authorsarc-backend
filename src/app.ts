@@ -11,7 +11,7 @@ import { makeCover3d } from "./flows/cover3d.ts";
 import { accountView, cancelView, handleInvoicePaid, reactivateView, type HtmlResult, handlePlanChanged } from "./flows/lifecycle.ts";
 import { parseOnboarding } from "./flows/onboarding.ts";
 import { deletePlanLink, getPlans, setPlanLink } from "./flows/plans.ts";
-import { booksEmbedScript, publicBooks, siteStatus } from "./flows/publicBooks.ts";
+import { booksEmbedScript, publicBooks, publicReviews, siteStatus } from "./flows/publicBooks.ts";
 import { buildStatus, handleSignup, SignupConflict, signupSchema, type UploadedFile } from "./flows/signup.ts";
 import { adminAllowed, registerDashboardRoutes } from "./routes/dashboard.ts";
 import { recordEvent } from "./db/authors.ts";
@@ -171,6 +171,11 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
   server.get("/api/public/books/:locationId", async (request, reply) => {
     const data = await publicBooks(app, String((request.params as Params)["locationId"] ?? ""));
     if (!data) return reply.code(404).send({ books: [] });
+    return reply.header("cache-control", "public, max-age=60").send(data);
+  });
+  server.get("/api/public/reviews/:locationId", async (request, reply) => {
+    const data = await publicReviews(app, String((request.params as Params)["locationId"] ?? ""));
+    if (!data) return reply.code(404).send({ reviews: [] });
     return reply.header("cache-control", "public, max-age=60").send(data);
   });
   // Does this author's website show? (subscription / trial check, asked by every page of the site on load)

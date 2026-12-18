@@ -17,6 +17,7 @@ import {
   requestDomain,
   saveSiteValues,
   updateBook,
+  reviewSchema, listReviews, createReview, updateReview, deleteReview,
 } from "../flows/siteEditor.ts";
 
 import { getAuthor } from "../db/authors.ts";
@@ -210,6 +211,21 @@ export function registerDashboardRoutes(server: FastifyInstance, app: AppContext
   server.post("/api/me/books", as("author", async (user, request, reply) => reply.code(201).send({ book: await createBook(app, user.email, bookBody(request)) })));
   server.put("/api/me/books/:id", as("author", async (user, request, reply) => reply.send({ book: await updateBook(app, user.email, bookId(request), bookBody(request)) })));
   server.put("/api/me/books/:id/feature", as("author", async (user, request, reply) => reply.send(await setFeaturedBook(app, user.email, bookId(request)))));
+  const reviewBody = (request: FastifyRequest) => {
+    const parsed = reviewSchema.safeParse(request.body ?? {});
+    if (!parsed.success) throw new DashboardError(400, `Check: ${parsed.error.issues.map((issue) => issue.path.join(".")).join(", ")}`);
+    return parsed.data;
+  };
+  server.get("/api/me/reviews", as("author", async (user, _request, reply) => reply.send({ reviews: await listReviews(app, user.email) })));
+  server.post("/api/me/reviews", as("author", async (user, request, reply) => reply.code(201).send({ review: await createReview(app, user.email, reviewBody(request)) })));
+  server.put("/api/me/reviews/:id", as("author", async (user, request, reply) => reply.send({ review: await updateReview(app, user.email, bookId(request), reviewBody(request)) })));
+  server.delete(
+    "/api/me/reviews/:id",
+    as("author", async (user, request, reply) => {
+      await deleteReview(app, user.email, bookId(request));
+      return reply.send({ ok: true });
+    }),
+  );
   server.delete(
     "/api/me/books/:id",
     as("author", async (user, request, reply) => {

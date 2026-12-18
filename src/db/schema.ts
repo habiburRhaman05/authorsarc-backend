@@ -186,3 +186,23 @@ export const books = pgTable(
   (table) => [index("books_author_idx").on(table.authorEmail, table.sortOrder)],
 );
 export type Book = typeof books.$inferSelect;
+
+/** Praise for the author's books (dashboard "Reviews"), shown on the site the same way as the book list. */
+export const reviews = pgTable(
+  "reviews",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    authorEmail: text("author_email").notNull(),
+    quote: text("quote").notNull(),
+    name: text("name").notNull(),
+    /** Who they are: "Books editor, The Quiet Shelf", "Goodreads reader"… */
+    source: text("source"),
+    /** 1–5 stars, or none. */
+    rating: integer("rating"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("reviews_author_idx").on(table.authorEmail, table.sortOrder)],
+);
+export type Review = typeof reviews.$inferSelect;

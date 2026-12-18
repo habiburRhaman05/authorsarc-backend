@@ -123,6 +123,25 @@ describe("logins, author dashboard and owner panel", { skip }, () => {
     assert.equal((await server.inject({ method: "DELETE", url: `/api/me/books/${id}`, headers: auth(authorToken) })).statusCode, 200);
   });
 
+  it("reviews CRUD is the author's own and shows on the public reviews list", async () => {
+    const created = await server.inject({ method: "POST", url: "/api/me/reviews", headers: auth(authorToken), payload: { quote: "Could not put it down.", name: "Mara Ellis", source: "The Quiet Shelf", rating: 5 } });
+    assert.equal(created.statusCode, 201);
+    const id = (created.json() as any).review.id as number;
+    assert.equal((await server.inject({ method: "POST", url: "/api/me/reviews", headers: auth(authorToken), payload: { quote: "", name: "X" } })).statusCode, 400);
+    assert.equal((await server.inject({ method: "POST", url: "/api/me/reviews", headers: auth(authorToken), payload: { quote: "Hi", name: "X", rating: 9 } })).statusCode, 400);
+    const updated = await server.inject({ method: "PUT", url: `/api/me/reviews/${id}`, headers: auth(authorToken), payload: { quote: "Could not put it down!", name: "Mara Ellis", rating: null } });
+    assert.equal((updated.json() as any).review.rating, null);
+    const list = (await server.inject({ method: "GET", url: "/api/me/reviews", headers: auth(authorToken) })).json() as any;
+    assert.equal(list.reviews.length, 1);
+    const pub = (await server.inject({ method: "GET", url: "/api/public/reviews/locAnn123" })).json() as any;
+    assert.deepEqual(pub.reviews, [{ quote: "Could not put it down!", name: "Mara Ellis", source: "", rating: 0 }]);
+
+    const otherToken = await issueSetupToken(t.app.db, "lock2@example.com", { role: "author", now: t.app.now() });
+    const other = (await server.inject({ method: "POST", url: "/api/auth/set-password", headers: json, payload: { email: "lock2@example.com", token: otherToken, password: PASSWORD } })).json() as any;
+    assert.equal((await server.inject({ method: "DELETE", url: `/api/me/reviews/${id}`, headers: auth(other.token) })).statusCode, 404);
+    assert.equal((await server.inject({ method: "DELETE", url: `/api/me/reviews/${id}`, headers: auth(authorToken) })).statusCode, 200);
+  });
+
   it("an author picks one featured book; only theirs, only one at a time, and it drives the site values", async () => {
     const a = (await server.inject({ method: "POST", url: "/api/me/books", headers: auth(authorToken), payload: { title: "Feature One", status: "published", description: "First story." } })).json() as any;
     const b = (await server.inject({ method: "POST", url: "/api/me/books", headers: auth(authorToken), payload: { title: "Feature Two", status: "published", shortDescription: "Second blurb.", description: "Second long story." } })).json() as any;
