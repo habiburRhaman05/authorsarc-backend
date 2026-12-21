@@ -178,7 +178,8 @@ export class GhlApi implements GhlPort {
     const response = await this.#client.request<ContactResponse>({
       method: "POST",
       path: "/contacts/upsert",
-      body: { locationId: this.#mainLocationId, ...contact },
+      // Empty fields are left out, so a returning contact never loses a phone, name or website GHL already has.
+      body: { locationId: this.#mainLocationId, ...Object.fromEntries(Object.entries(contact).filter(([, value]) => value !== "")) },
       ctx,
     });
     const id = response.data.contact?.id;

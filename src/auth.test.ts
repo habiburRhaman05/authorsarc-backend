@@ -282,9 +282,10 @@ describe("logins, author dashboard and owner panel", { skip }, () => {
 
   it("contact page message becomes a tagged contact with the message as a note", async () => {
     const post = (payload: object) => server.inject({ method: "POST", url: "/api/contact", headers: json, payload });
-    assert.equal((await post({ email: "bad", message: "Hello there" })).statusCode, 400);
-    assert.equal((await post({ email: "c@example.com", phone: "abc", message: "Hello there" })).statusCode, 400);
-    assert.equal((await post({ email: "c@example.com", message: "" })).statusCode, 400);
+    assert.equal((await post({ email: "c@example.com", message: "Hello there" })).statusCode, 400); // no first name
+    assert.equal((await post({ firstName: "Cara", email: "bad", message: "Hello there" })).statusCode, 400);
+    assert.equal((await post({ firstName: "Cara", email: "c@example.com", phone: "abc", message: "Hello there" })).statusCode, 400);
+    assert.equal((await post({ firstName: "Cara", email: "c@example.com", message: "" })).statusCode, 400);
     t.ghl.calls.length = 0;
     assert.equal((await post({ firstName: "Cara", lastName: "Writer", email: "Cara@Example.com", message: "I published my book. Now what?" })).statusCode, 200);
     const upsert = t.ghl.calls.find((c) => c.op === "upsertContact")?.args[0] as any;

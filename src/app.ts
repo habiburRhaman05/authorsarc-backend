@@ -307,6 +307,7 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
     const email = text("email", 200).toLowerCase();
     const phone = text("phone", 30);
     const message = text("message", 2000);
+    if (!/\p{L}/u.test(firstName)) return reply.code(400).send({ error: "Enter your first name.", field: "firstName" });
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return reply.code(400).send({ error: "Enter a valid email address.", field: "email" });
     if (phone !== "" && !/^[+()\d\s.-]{7,20}$/.test(phone)) return reply.code(400).send({ error: "Enter a valid phone number.", field: "phone" });
     if (message.length < 5) return reply.code(400).send({ error: "Write a short message.", field: "message" });
