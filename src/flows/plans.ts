@@ -77,6 +77,27 @@ const PRODUCT_LABELS: Record<string, string> = {
 
 const stripHtml = (value: string): string => value.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 
+const STYLES = ["classic", "creative", "minimalist", "minimal", "modern", "bold", "literary"];
+const cap = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1);
+
+/** The template style of a GHL plan: "Basic (Creative)" and "Authorsarc Creative Temp Updated - Basic" both give "Creative". */
+export function planStyle(title: string): string {
+  const inBrackets = /\(([^)]+)\)/.exec(title)?.[1]?.trim();
+  if (inBrackets) return inBrackets;
+  const words = title.toLowerCase().split(/[^a-z]+/);
+  const known = STYLES.find((style) => words.includes(style));
+  return known ? cap(known) : title.trim();
+}
+
+/** The name shown on the website: titles like "Basic (Modern)" stay; "Authorsarc Modern Temp Updated - basic" becomes "Basic (Modern)". */
+export function planName(title: string): string {
+  if (/\([^)]+\)/.test(title)) return title;
+  const style = planStyle(title);
+  if (style === title.trim()) return title;
+  const tier = /\b(premium|pro|plus|basic)\b/i.exec(title)?.[1]?.toLowerCase() ?? "basic";
+  return `${cap(tier)} (${style})`;
+}
+
 function includesOf(plan: RawPlan): string[] {
   const products = new Set(plan.saasProducts ?? []);
   const list = Object.keys(PRODUCT_LABELS).filter((key) => products.has(key)).map((key) => PRODUCT_LABELS[key] as string);
@@ -121,7 +142,7 @@ export async function currentPlanOf(app: AppContext, author: Author): Promise<Cu
       plan = {
         planId: raw.planId,
         name: raw.title,
-        style: /\(([^)]+)\)/.exec(raw.title)?.[1]?.trim() ?? raw.title,
+        style: planStyle(raw.title),
         interval: price.billingInterval,
         amount: price.amount,
         label: `${money(price.amount, price.currency, price.symbol)}/${price.billingInterval === "year" ? "year" : "month"}`,
@@ -140,7 +161,7 @@ export async function currentPlanOf(app: AppContext, author: Author): Promise<Cu
  * GHL plan ids grow with time, so the larger id is the newer plan.
  */
 function onePlanPerStyle(plans: RawPlan[], hasLink: (plan: RawPlan) => boolean): RawPlan[] {
-  const styleOf = (plan: RawPlan): string => (/\(([^)]+)\)/.exec(plan.title)?.[1] ?? plan.title).trim().toLowerCase();
+  const styleOf = (plan: RawPlan): string => planStyle(plan.title).toLowerCase();
   const winner = new Map<string, RawPlan>();
   for (const plan of plans) {
     const key = styleOf(plan);
@@ -161,7 +182,9 @@ export async function getPlans(
 ): Promise<PublicPlan[]> {
   const [all, links] = await Promise.all([livePlans(app), app.db.select().from(planLinks)]);
   const byKey = new Map(links.map((row) => [`${row.planId}:${row.interval}`, row.paymentUrl]));
-  const raw = options.everyPlan ? all : onePlanPerStyle(all, (plan) => byKey.has(`${plan.planId}:month`) || byKey.has(`${plan.planId}:year`));
+  const hasLink = (plan: RawPlan): boolean => byKey.has(`${plan.planId}:month`) || byKey.has(`${plan.planId}:year`);
+  // The website lists only plans that can be bought (a payment link is saved), one per template style.
+  const raw = options.everyPlan ? all : onePlanPerStyle(all.filter(hasLink), hasLink);
   return raw
     .slice()
     .sort((a, b) => (a.planLevel ?? 0) - (b.planLevel ?? 0))
@@ -172,8 +195,8 @@ export async function getPlans(
       };
       return {
         id: plan.planId,
-        name: plan.title,
-        style: /\(([^)]+)\)/.exec(plan.title)?.[1]?.trim() ?? plan.title,
+        name: options.everyPlan ? plan.title : planName(plan.title),
+        style: planStyle(plan.title),
         description: stripHtml(plan.description ?? ""),
         includes: includesOf(plan),
         trialDays: plan.trialPeriod ?? 0,

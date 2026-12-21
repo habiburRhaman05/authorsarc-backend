@@ -28,6 +28,8 @@ export const EDITABLE_LABELS = [
 ] as const;
 const EDITABLE = new Set<string>(EDITABLE_LABELS);
 const MAX_VALUE_LENGTH = 3000;
+/** The privacy policy and terms page is one long text the author pastes in at once. */
+const LONG_VALUE_LIMITS: Record<string, number> = { "Privacy Terms Text": 60000 };
 
 export class DashboardError extends Error {
   readonly status: number;
@@ -113,7 +115,7 @@ export async function saveSiteValues(app: AppContext, email: string, values: Rec
   const wanted = Object.entries(values).filter(
     (entry): entry is [string, string] => EDITABLE.has(entry[0]) && typeof entry[1] === "string",
   );
-  if (wanted.some(([, value]) => value.length >= MAX_VALUE_LENGTH)) throw new DashboardError(400, "A value is too long.");
+  if (wanted.some(([label, value]) => value.length >= (LONG_VALUE_LIMITS[label] ?? MAX_VALUE_LENGTH))) throw new DashboardError(400, "A value is too long.");
 
   const list = await app.ghl.listCustomValues(locationId, ctx);
   if (!list) throw new DashboardError(409, "Your website is still being built.");

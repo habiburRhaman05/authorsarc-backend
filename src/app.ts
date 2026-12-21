@@ -12,6 +12,7 @@ import { accountView, cancelView, handleInvoicePaid, reactivateView, type HtmlRe
 import { parseOnboarding } from "./flows/onboarding.ts";
 import { deletePlanLink, getPlans, setPlanLink } from "./flows/plans.ts";
 import { booksEmbedScript, publicBooks, publicReviews, siteStatus } from "./flows/publicBooks.ts";
+import { submitSiteForm } from "./flows/siteForms.ts";
 import { buildStatus, handleSignup, SignupConflict, signupSchema, type UploadedFile } from "./flows/signup.ts";
 import { adminAllowed, registerDashboardRoutes } from "./routes/dashboard.ts";
 import { recordEvent } from "./db/authors.ts";
@@ -177,6 +178,18 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
     const data = await publicReviews(app, String((request.params as Params)["locationId"] ?? ""));
     if (!data) return reply.code(404).send({ reviews: [] });
     return reply.header("cache-control", "public, max-age=60").send(data);
+  });
+  // Reader-list and contact forms on the author's own website: the visitor becomes a contact in that sub-account.
+  const formHits = new Map<string, { count: number; reset: number }>();
+  server.post("/api/public/forms/:locationId", async (request, reply) => {
+    const now = Date.now();
+    const hit = formHits.get(request.ip);
+    if (!hit || hit.reset < now) {
+      if (formHits.size > 10_000) formHits.clear();
+      formHits.set(request.ip, { count: 1, reset: now + 3_600_000 });
+    } else if (++hit.count > 10) return reply.code(429).send({ error: "Too many tries. Please try again later." });
+    const result = await submitSiteForm(app, String((request.params as Params)["locationId"] ?? ""), params(request));
+    return reply.code(result.status).send(result.body);
   });
   // Does this author's website show? (subscription / trial check, asked by every page of the site on load)
   server.get("/api/public/site-status/:locationId", async (request, reply) => {

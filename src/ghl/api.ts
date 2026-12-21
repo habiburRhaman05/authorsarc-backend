@@ -6,6 +6,16 @@ interface LocationSearch {
 interface CustomValueList {
   customValues?: Array<{ id: string; name: string; value?: string }>;
 }
+export interface SiteLead {
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  source: string;
+  tags: string[];
+  note: string;
+}
+
 interface ContactResponse {
   contact?: { id?: string };
 }
@@ -77,6 +87,8 @@ export interface GhlPort {
   addTags(contactId: string, tags: string[], ctx: GhlContext): Promise<void>;
   /** Adds a note to a contact (contact-form messages). */
   addNote(contactId: string, body: string, ctx: GhlContext): Promise<void>;
+  /** A visitor of an author's website (fan-club signup or contact message) becomes a contact in that author's sub-account. */
+  addSiteLead(locationId: string, lead: SiteLead, ctx: GhlContext): Promise<string>;
   getContact(contactId: string, ctx: GhlContext): Promise<{ email: string; website: string; companyName: string; tags: string[] } | undefined>;
   updateContact(contactId: string, body: Record<string, unknown>, ctx: GhlContext): Promise<boolean>;
   listCustomValues(locationId: string, ctx: GhlContext): Promise<CustomValue[] | undefined>;
@@ -178,6 +190,23 @@ export class GhlApi implements GhlPort {
       body: { tags },
       ctx,
     });
+  }
+
+  async addSiteLead(locationId: string, lead: SiteLead, ctx: GhlContext): Promise<string> {
+    const name = `${lead.firstName} ${lead.lastName}`.trim();
+    const response = await this.#client.request<ContactResponse>({
+      method: "POST",
+      path: "/contacts/upsert",
+      body: { locationId, email: lead.email, firstName: lead.firstName, lastName: lead.lastName, name, source: lead.source, ...(lead.phone ? { phone: lead.phone } : {}) },
+      locationId,
+      ctx,
+    });
+    const id = response.data.contact?.id;
+    if (!id) throw new Error("GHL contact upsert returned no contact id");
+    // Tags are added (never replaced), so a returning fan keeps the tags they already had.
+    if (lead.tags.length) await this.#client.request({ method: "POST", path: `/contacts/${id}/tags`, body: { tags: lead.tags }, locationId, ctx });
+    if (lead.note) await this.#client.request({ method: "POST", path: `/contacts/${id}/notes`, body: { body: lead.note }, locationId, ctx });
+    return id;
   }
 
   async addNote(contactId: string, body: string, ctx: GhlContext): Promise<void> {

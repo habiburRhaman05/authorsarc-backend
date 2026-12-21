@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { buildApp } from "./app.ts";
 import { updateAuthor } from "./db/authors.ts";
-import { resetPlanCache } from "./flows/plans.ts";
+import { planName, planStyle, resetPlanCache } from "./flows/plans.ts";
 import { createTestApp, hasDatabase, type TestApp } from "./testing/support.ts";
 
 const skip = hasDatabase ? false : "DATABASE_URL is not set";
@@ -19,6 +19,20 @@ const plan = (id: string, title: string, level: number) => ({
     { id: `${id}-y`, billingInterval: "year", active: true, amount: 99.7, currency: "USD", symbol: "$" },
     { id: `${id}-old`, billingInterval: "month", active: false, amount: 1, currency: "USD", symbol: "$" },
   ],
+});
+
+describe("plan style and name from the GHL title", () => {
+  it("reads the template from bracketed and free-form titles", () => {
+    assert.equal(planStyle("Basic (Creative)"), "Creative");
+    assert.equal(planStyle("Authorsarc Modern Temp Updated - basic"), "Modern");
+    assert.equal(planStyle("Authorsarc Bold Temp Updated - Basic"), "Bold");
+    assert.equal(planStyle("Authorsarc Creative Temp Updated -Basic"), "Creative");
+    assert.equal(planStyle("Basic (Minimalist)"), "Minimalist");
+    assert.equal(planStyle("WordPress Hosting"), "WordPress Hosting");
+    assert.equal(planName("Authorsarc Modern Temp Updated - basic"), "Basic (Modern)");
+    assert.equal(planName("Basic (Classic)"), "Basic (Classic)");
+    assert.equal(planName("WordPress Hosting"), "WordPress Hosting");
+  });
 });
 
 describe("plans API", { skip }, () => {
@@ -38,7 +52,17 @@ describe("plans API", { skip }, () => {
     t.ghl.plans = [plan("planbbbbbb", "Basic (Modern)", 1), plan("planaaaaaa", "Basic (Classic)", 0)];
   });
 
-  it("lists plans from GHL, ordered, with prices and a null link until one is saved", async () => {
+  it("lists only plans that have a payment link, ordered, with prices", async () => {
+    const empty = (await server.inject({ method: "GET", url: "/api/plans" })).json() as { plans: unknown[] };
+    assert.deepEqual(empty.plans, [], "no links saved yet, so nothing can be bought");
+    for (const id of ["planbbbbbb", "planaaaaaa"]) {
+      await server.inject({
+        method: "PUT",
+        url: `/admin/plan-links/${id}`,
+        headers: { "x-admin-key": ADMIN, "content-type": "application/json" },
+        payload: { interval: "year", paymentUrl: `https://pay.example.com/${id}` },
+      });
+    }
     const res = await server.inject({ method: "GET", url: "/api/plans" });
     assert.equal(res.statusCode, 200);
     assert.equal(res.headers["access-control-allow-origin"], "*");
@@ -46,7 +70,11 @@ describe("plans API", { skip }, () => {
     assert.deepEqual(plans.map((p) => p.style), ["Classic", "Modern"]);
     assert.equal(plans[0]?.trialDays, 14);
     assert.deepEqual(plans[0]?.prices.map((p: any) => p.label), ["$9.97/month", "$99.70/year"]);
-    assert.equal(plans[0]?.paymentUrl, null);
+    assert.equal(plans[0]?.prices[0]?.paymentUrl, null, "no monthly link saved");
+    assert.equal(plans[0]?.paymentUrl, "https://pay.example.com/planaaaaaa", "falls back to the yearly link");
+    // clean up: the yearly link of Classic and Modern again unset; Modern stays off the list without a link
+    await server.inject({ method: "DELETE", url: "/admin/plan-links/planaaaaaa/year", headers: { "x-admin-key": ADMIN } });
+    await server.inject({ method: "DELETE", url: "/admin/plan-links/planbbbbbb/year", headers: { "x-admin-key": ADMIN } });
   });
 
   it("saved payment links appear, with the author's email added when given", async () => {
@@ -62,7 +90,7 @@ describe("plans API", { skip }, () => {
     assert.equal(plain.plans[0].paymentUrl, "https://pay.example.com/classic?ref=site");
     assert.equal(plain.plans[0].prices[0].paymentUrl, "https://pay.example.com/classic?ref=site");
     assert.equal(plain.plans[0].prices[1].paymentUrl, null); // yearly not saved yet
-    assert.equal(plain.plans[1].paymentUrl, null);
+    assert.equal(plain.plans.length, 1, "Modern has no link, so it is not listed");
 
     await server.inject({
       method: "PUT",

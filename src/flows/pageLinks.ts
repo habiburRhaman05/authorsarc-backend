@@ -13,6 +13,7 @@ export const PAGE_LINK_LABELS = {
   contact: "Page Contact Url",
   privacy: "Page Privacy Url",
   terms: "Page Terms Url",
+  reviews: "Page Reviews Url",
 } as const;
 
 type Slot = keyof typeof PAGE_LINK_LABELS;
@@ -28,8 +29,12 @@ export function classifyPages(pages: Array<{ id: string; name: string }>): Parti
   const rest: string[] = [];
   for (const page of pages) {
     const name = page.name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-    if (/\bterms\b/.test(name)) put("terms", page.id);
-    else if (/\bprivacy\b/.test(name)) put("privacy", page.id);
+    const terms = /\bterms\b/.test(name), privacy = /\b(privacy|policy)\b/.test(name);
+    // One combined legal page ("Privacy Policy and Terms") fills both links.
+    if (terms || privacy) {
+      if (terms) put("terms", page.id);
+      if (privacy) put("privacy", page.id);
+    } else if (/\breviews?\b/.test(name)) put("reviews", page.id);
     else if (/\bcontact\b/.test(name)) put("contact", page.id);
     else if (/\bauthor\b/.test(name)) put("aboutAuthor", page.id);
     else if (/\babout\b/.test(name) && /\bbook\b/.test(name)) put("aboutBook", page.id);

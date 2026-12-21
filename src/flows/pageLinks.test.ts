@@ -28,6 +28,11 @@ describe("page links", () => {
     assert.equal(found.books, "p4");
   });
 
+  it("Bold: a reviews page and one combined legal page", () => {
+    const found = classifyPages(pages(["AuthorsARC Bold", "Bold Reviews", "Bold Policy and Terms Conditions", "Bold Books"]));
+    assert.deepEqual(found, { home: "p0", reviews: "p1", terms: "p2", privacy: "p2", books: "p3" });
+  });
+
   it("pages that are missing are simply left out", () => {
     assert.deepEqual(classifyPages(pages(["Home", "Contact"])), { home: "p0", contact: "p1" });
   });

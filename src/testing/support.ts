@@ -96,6 +96,11 @@ export function fakeGhl(): FakeGhl {
       record("addNote", contactId, body);
       maybeFail("addNote");
     },
+    async addSiteLead(locationId, lead) {
+      record("addSiteLead", locationId, lead);
+      maybeFail("addSiteLead");
+      return `lead-${lead.email.split("@")[0]}`;
+    },
     async addTags(contactId, tags) {
       record("addTags", contactId, tags);
       maybeFail("addTags");
