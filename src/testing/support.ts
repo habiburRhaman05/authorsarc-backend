@@ -87,8 +87,13 @@ export function fakeGhl(): FakeGhl {
       fake.locationPolls++;
       return fake.locationPolls > fake.locationAfterPolls ? `loc-${email.split("@")[0]}` : undefined;
     },
-    async upsertContact(contact) {
-      record("upsertContact", contact);
+    async contactFieldId(key) {
+      record("contactFieldId", key);
+      maybeFail("contactFieldId");
+      return `field-${key}`;
+    },
+    async upsertContact(contact, _ctx, customFields) {
+      record("upsertContact", contact, customFields);
       maybeFail("upsertContact");
       return `contact-${contact.email.split("@")[0]}`;
     },

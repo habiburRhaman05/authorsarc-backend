@@ -288,8 +288,15 @@ describe("logins, author dashboard and owner panel", { skip }, () => {
     assert.equal((await post({ firstName: "Cara", email: "c@example.com", message: "" })).statusCode, 400);
     t.ghl.calls.length = 0;
     assert.equal((await post({ firstName: "Cara", lastName: "Writer", email: "Cara@Example.com", message: "I published my book. Now what?" })).statusCode, 200);
-    const upsert = t.ghl.calls.find((c) => c.op === "upsertContact")?.args[0] as any;
+    const upsertCall = t.ghl.calls.find((c) => c.op === "upsertContact");
+    const upsert = upsertCall?.args[0] as any;
     assert.equal(upsert.email, "cara@example.com");
+    assert.deepEqual(upsertCall?.args[1], [{ id: "field-contact_us_message", field_value: "I published my book. Now what?" }]);
+    // If the custom field can't be reached, the message is still accepted and kept in the note.
+    t.ghl.failOn.add("contactFieldId");
+    const other = await server.inject({ method: "POST", url: "/api/contact", headers: json, remoteAddress: "10.9.9.9", payload: { firstName: "Cara", email: "c@example.com", message: "Second message here" } });
+    assert.equal(other.statusCode, 200);
+    t.ghl.failOn.delete("contactFieldId");
     const note = t.ghl.calls.find((c) => c.op === "addNote")?.args[1] as string;
     assert.ok(note.includes("I published my book. Now what?"));
     assert.ok(t.ghl.tags().includes("contact-form"));

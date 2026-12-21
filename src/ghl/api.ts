@@ -84,7 +84,10 @@ export interface GhlPort {
   upsertContact(
     contact: { name: string; firstName: string; lastName: string; email: string; phone: string; source: string; website: string },
     ctx: GhlContext,
+    customFields?: Array<{ id: string; field_value: string }>,
   ): Promise<string>;
+  /** The id of a contact custom field in the main location, found by key or name, created as a large text field when missing. */
+  contactFieldId(key: string, name: string, ctx: GhlContext): Promise<string>;
   addTags(contactId: string, tags: string[], ctx: GhlContext): Promise<void>;
   /** Adds a note to a contact (contact-form messages). */
   addNote(contactId: string, body: string, ctx: GhlContext): Promise<void>;
@@ -174,16 +177,56 @@ export class GhlApi implements GhlPort {
   async upsertContact(
     contact: { name: string; firstName: string; lastName: string; email: string; phone: string; source: string; website: string },
     ctx: GhlContext,
+    customFields?: Array<{ id: string; field_value: string }>,
   ): Promise<string> {
     const response = await this.#client.request<ContactResponse>({
       method: "POST",
       path: "/contacts/upsert",
       // Empty fields are left out, so a returning contact never loses a phone, name or website GHL already has.
-      body: { locationId: this.#mainLocationId, ...Object.fromEntries(Object.entries(contact).filter(([, value]) => value !== "")) },
+      body: {
+        locationId: this.#mainLocationId,
+        ...Object.fromEntries(Object.entries(contact).filter(([, value]) => value !== "")),
+        ...(customFields?.length ? { customFields } : {}),
+      },
       ctx,
     });
     const id = response.data.contact?.id;
     if (!id) throw new Error("GHL contact upsert returned no contact id");
+    return id;
+  }
+
+  readonly #fieldIds = new Map<string, string>();
+
+  async contactFieldId(key: string, name: string, ctx: GhlContext): Promise<string> {
+    const cached = this.#fieldIds.get(key);
+    if (cached) return cached;
+    const locationId = this.#mainLocationId;
+    const path = `/locations/${locationId}/customFields`;
+    const plain = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const list = await this.#client.request<{ customFields?: Array<{ id: string; name?: string; fieldKey?: string }> }>({
+      method: "GET",
+      path,
+      query: { model: "contact" },
+      locationId,
+      ctx,
+    });
+    if (!list.ok) throw new Error(`GHL custom field list failed (${list.status})`);
+    const found = (list.data.customFields ?? []).find(
+      (field) => plain((field.fieldKey ?? "").replace(/^contact\./, "")) === plain(key) || plain(field.name ?? "") === plain(name),
+    );
+    let id = found?.id;
+    if (!id) {
+      const created = await this.#client.request<{ customField?: { id?: string } }>({
+        method: "POST",
+        path,
+        body: { name, dataType: "LARGE_TEXT", model: "contact" },
+        locationId,
+        ctx,
+      });
+      id = created.data.customField?.id;
+    }
+    if (!id) throw new Error(`GHL custom field ${key} could not be found or created`);
+    this.#fieldIds.set(key, id);
     return id;
   }
 

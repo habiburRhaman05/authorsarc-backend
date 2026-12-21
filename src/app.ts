@@ -313,9 +313,15 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
     if (message.length < 5) return reply.code(400).send({ error: "Write a short message.", field: "message" });
     const name = `${firstName} ${lastName}`.trim();
     try {
+      // The message also goes into the "Contact Us Message" custom field, for workflows and emails. If that field can't be reached, the note still carries it.
+      const fieldId = await app.ghl.contactFieldId("contact_us_message", "Contact Us Message", { flow: "contact", email }).catch((error: unknown) => {
+        app.log.warn({ route: "contact", message: error instanceof Error ? error.message : String(error) }, "contact message field unavailable");
+        return undefined;
+      });
       const contactId = await app.ghl.upsertContact(
         { name, firstName, lastName, email, phone, source: "AuthorsARC contact page", website: "" },
         { flow: "contact", email },
+        fieldId ? [{ id: fieldId, field_value: message }] : undefined,
       );
       await app.ghl.addNote(contactId, `Message from the AuthorsARC contact page:\n\n${message}`, { flow: "contact", email });
       await app.ghl.addTags(contactId, ["contact-form"], { flow: "contact", email });
