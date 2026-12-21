@@ -38,6 +38,7 @@ export interface Conversation {
   contactId: string;
   name: string;
   email: string;
+  phone: string;
   lastMessage: string;
   /** GHL type, e.g. TYPE_EMAIL, TYPE_SMS. */
   lastMessageType: string;
@@ -99,6 +100,8 @@ export interface GhlPort {
   listConversations(locationId: string, options: { limit: number; query?: string | undefined }, ctx: GhlContext): Promise<Conversation[]>;
   getConversation(locationId: string, conversationId: string, ctx: GhlContext): Promise<{ id: string; locationId: string; contactId: string } | undefined>;
   listMessages(locationId: string, conversationId: string, ctx: GhlContext): Promise<ConversationMessage[]>;
+  /** Sets a conversation's unread count to 0 (the author opened it in the dashboard). */
+  markConversationRead(locationId: string, conversationId: string, ctx: GhlContext): Promise<void>;
   sendMessage(locationId: string, message: { contactId: string; type: "Email" | "SMS"; text: string; subject: string }, ctx: GhlContext): Promise<void>;
   updateCustomValue(locationId: string, id: string, name: string, value: string, ctx: GhlContext): Promise<void>;
   createCustomValue(locationId: string, name: string, value: string, ctx: GhlContext): Promise<void>;
@@ -312,6 +315,7 @@ export class GhlApi implements GhlPort {
       contactId: str(c["contactId"]),
       name: str(c["fullName"]) || str(c["contactName"]) || str(c["email"]) || str(c["phone"]) || "Reader",
       email: str(c["email"]),
+      phone: str(c["phone"]),
       lastMessage: str(c["lastMessageBody"]).slice(0, 200),
       lastMessageType: str(c["lastMessageType"]),
       lastMessageAt: typeof c["lastMessageDate"] === "number" ? new Date(c["lastMessageDate"]).toISOString() : str(c["lastMessageDate"]),
@@ -351,6 +355,17 @@ export class GhlApi implements GhlPort {
         at: str(m["dateAdded"]),
       }))
       .reverse();
+  }
+
+  async markConversationRead(locationId: string, conversationId: string, ctx: GhlContext): Promise<void> {
+    await this.#client.request({
+      method: "PUT",
+      path: `/conversations/${conversationId}`,
+      body: { locationId, unreadCount: 0 },
+      locationId,
+      version: CONVERSATIONS_VERSION,
+      ctx,
+    });
   }
 
   async sendMessage(locationId: string, message: { contactId: string; type: "Email" | "SMS"; text: string; subject: string }, ctx: GhlContext): Promise<void> {

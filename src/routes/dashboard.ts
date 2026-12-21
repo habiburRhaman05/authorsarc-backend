@@ -23,7 +23,7 @@ import {
 import { getAuthor } from "../db/authors.ts";
 import { accessOf, type Access } from "../flows/access.ts";
 import { todayIn } from "../lib/dates.ts";
-import { listInbox, readConversation, replyToConversation } from "../flows/inbox.ts";
+import { listInbox, markConversationRead, readConversation, replyToConversation } from "../flows/inbox.ts";
 
 type Params = Record<string, unknown>;
 
@@ -183,6 +183,7 @@ export function registerDashboardRoutes(server: FastifyInstance, app: AppContext
   );
   const conversationId = (request: FastifyRequest) => String((request.params as Params)["id"] ?? "");
   server.get("/api/me/conversations/:id", as("author", async (user, request, reply) => reply.send(await readConversation(app, user.email, conversationId(request)))));
+  server.post("/api/me/conversations/:id/read", as("author", async (user, request, reply) => reply.send(await markConversationRead(app, user.email, conversationId(request)))));
   server.post(
     "/api/me/conversations/:id/reply",
     as("author", async (user, request, reply) => {

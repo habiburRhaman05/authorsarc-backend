@@ -57,6 +57,13 @@ function checkUserCreate(body: unknown, policy: GuardPolicy): string | null {
   return null;
 }
 
+/** Marking a conversation read may change nothing else on it. */
+function checkMarkRead(body: unknown): string | null {
+  const data = asRecord(body);
+  const keys = Object.keys(data).filter((key) => key !== "locationId");
+  return keys.length === 1 && keys[0] === "unreadCount" && data["unreadCount"] === 0 ? null : "only unreadCount=0 may be set on a conversation";
+}
+
 function checkTokenExchange(body: unknown, policy: GuardPolicy): string | null {
   return asRecord(body)["companyId"] === policy.companyId ? null : "token exchange must use the configured company";
 }
@@ -84,6 +91,7 @@ const RULES: readonly Rule[] = [
   { method: "GET", pattern: new RegExp(`^/conversations/${ID}$`), write: false },
   { method: "GET", pattern: new RegExp(`^/conversations/${ID}/messages$`), write: false },
   { method: "POST", pattern: /^\/conversations\/messages$/, write: true },
+  { method: "PUT", pattern: new RegExp(`^/conversations/${ID}$`), write: true, check: checkMarkRead },
   { method: "POST", pattern: /^\/oauth\/locationToken$/, write: false, check: checkTokenExchange },
 ];
 

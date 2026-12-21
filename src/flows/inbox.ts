@@ -51,6 +51,15 @@ export async function readConversation(app: AppContext, email: string, id: strin
   });
 }
 
+export async function markConversationRead(app: AppContext, email: string, id: string) {
+  const author = await inboxAuthor(app, email);
+  return friendly(app, email, async () => {
+    const conversation = await ownConversation(app, author, id);
+    await app.ghl.markConversationRead(author.locationId, conversation.id, { flow: "inbox", email });
+    return { ok: true };
+  });
+}
+
 export async function replyToConversation(app: AppContext, email: string, id: string, rawText: unknown) {
   const text = typeof rawText === "string" ? rawText.trim() : "";
   if (text === "") throw new DashboardError(400, "Write a message first.");

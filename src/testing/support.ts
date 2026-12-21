@@ -141,6 +141,10 @@ export function fakeGhl(): FakeGhl {
       record("listMessages", locationId, conversationId);
       return fake.messages[conversationId] ?? [];
     },
+    async markConversationRead(locationId, conversationId) {
+      record("markConversationRead", locationId, conversationId);
+      maybeFail("markConversationRead");
+    },
     async sendMessage(locationId, message) {
       record("sendMessage", locationId, message);
       maybeFail("sendMessage");

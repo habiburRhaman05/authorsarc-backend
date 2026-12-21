@@ -221,8 +221,8 @@ describe("logins, author dashboard and owner panel", { skip }, () => {
 
   it("conversations: lists the author's inbox, opens and replies only to their own conversations", async () => {
     t.ghl.conversations = [
-      { id: "convOwn01", contactId: "fan1", name: "Fan One", email: "fan1@x.com", lastMessage: "Loved it", lastMessageType: "TYPE_SMS", lastMessageAt: "", unread: 1 },
-      { id: "convOther1", contactId: "fan2", name: "Stranger", email: "s@x.com", lastMessage: "hi", lastMessageType: "TYPE_EMAIL", lastMessageAt: "", unread: 0 },
+      { id: "convOwn01", contactId: "fan1", name: "Fan One", email: "fan1@x.com", phone: "", lastMessage: "Loved it", lastMessageType: "TYPE_SMS", lastMessageAt: "", unread: 1 },
+      { id: "convOther1", contactId: "fan2", name: "Stranger", email: "s@x.com", phone: "", lastMessage: "hi", lastMessageType: "TYPE_EMAIL", lastMessageAt: "", unread: 0 },
     ];
     t.ghl.conversationLocation = { convOther1: "someoneElse" };
     t.ghl.messages = { convOwn01: [{ id: "m1", direction: "inbound", body: "Loved it", type: "TYPE_SMS", at: "" }] };
@@ -244,6 +244,18 @@ describe("logins, author dashboard and owner panel", { skip }, () => {
     const call = t.ghl.calls.find((c) => c.op === "sendMessage");
     assert.equal(call?.args[0], "locAnn123");
     assert.deepEqual({ ...(call?.args[1] as any), subject: undefined }, { contactId: "fan1", type: "SMS", text: "Thank you!", subject: undefined });
+    // Opening a conversation marks it read, only the author's own.
+    assert.equal((await server.inject({ method: "POST", url: "/api/me/conversations/convOther1/read", headers: { ...auth(authorToken), ...json }, payload: {} })).statusCode, 404);
+    assert.equal((await server.inject({ method: "POST", url: "/api/me/conversations/convOwn01/read", headers: { ...auth(authorToken), ...json }, payload: {} })).statusCode, 200);
+    assert.deepEqual(t.ghl.calls.filter((c) => c.op === "markConversationRead").map((c) => c.args), [["locAnn123", "convOwn01"]]);
+  });
+
+  it("the GHL guard lets a conversation be marked read and nothing else changed on it", async () => {
+    const { checkRequest } = await import("./ghl/guard.ts");
+    const policy = { companyId: "co1", writes: "live", testEmails: [] } as any;
+    assert.doesNotThrow(() => checkRequest({ method: "PUT", path: "/conversations/conv1", body: { locationId: "loc1", unreadCount: 0 } } as any, policy));
+    assert.throws(() => checkRequest({ method: "PUT", path: "/conversations/conv1", body: { locationId: "loc1", unreadCount: 0, starred: true } } as any, policy));
+    assert.throws(() => checkRequest({ method: "PUT", path: "/conversations/conv1", body: { unreadCount: 5 } } as any, policy));
   });
 
   it("a repeat purchase that made a second sub-account is flagged, never deleted", async () => {
