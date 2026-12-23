@@ -5,12 +5,12 @@ import { getAuthor, recordEvent, updateAuthor } from "../db/authors.ts";
 import { books, reviews, type Author } from "../db/schema.ts";
 import { customValueMap, FEATURED_LABELS, overridesSignupBook } from "./installValues.ts";
 import { affiliateLink, isAmazonUrl } from "../lib/amazon.ts";
-import { cancelAuthor } from "./lifecycle.ts";
+import { cancelAuthor, syncPlanState } from "./lifecycle.ts";
 import { buildStatus } from "./signup.ts";
 import { amazonCover } from "../services/books.ts";
-import { currentPlanOf, type CurrentPlan } from "./plans.ts";
+import { currentPlanOf, forgetCurrentPlan, type CurrentPlan } from "./plans.ts";
 import { refreshDomainStatus } from "./domainCheck.ts";
-import { accessOf } from "./access.ts";
+import { accessOf, PREMIUM_FEATURES, PREMIUM_MESSAGE, SEO_LABELS, tierOf } from "./access.ts";
 import { todayIn } from "../lib/dates.ts";
 import { socialUrl } from "../lib/links.ts";
 
@@ -36,6 +36,15 @@ export class DashboardError extends Error {
   constructor(status: number, message: string) {
     super(message);
     this.status = status;
+  }
+}
+
+/** A Momentum feature asked for by a Foundation author (answered 402 "premium_required"). */
+export class PremiumError extends DashboardError {
+  readonly feature: string;
+  constructor(feature: string) {
+    super(402, PREMIUM_MESSAGE);
+    this.feature = feature;
   }
 }
 
@@ -66,6 +75,7 @@ export async function authorOverview(app: AppContext, email: string) {
       profile,
       billing: { status: author.billingStatus ?? "pending", trialEndsAt: author.trialEndAt, cancelledAt: author.cancelledAt, trialStartAt: author.trialStartAt, interval: plan?.interval ?? author.planInterval ?? null },
       plan: plan ?? null,
+      tier: tierOf(author),
       upgradeUrl,
       supportEmail: app.config.SUPPORT_EMAIL,
     };
@@ -82,6 +92,9 @@ export async function authorOverview(app: AppContext, email: string) {
     billing: { status: author.billingStatus ?? "pending", trialEndsAt: author.trialEndAt, cancelledAt: author.cancelledAt, trialStartAt: author.trialStartAt, interval: interval ?? null },
     bookLimit: bookLimitFor(interval),
     plan: plan ?? null,
+    /** Set from the live GHL plan by planOf above. The server checks the same value on every premium route. */
+    tier: tierOf(author),
+    premiumFeatures: PREMIUM_FEATURES,
     upgradeUrl,
     domain: { name: author.customDomain ?? "", status: domainStatus },
     site: { ready: status.stage === "ready", stage: status.stage, percent: status.percent, previewUrl: status.previewUrl ?? null, hasSubAccount: Boolean(author.locationId) },
@@ -119,6 +132,13 @@ export async function saveSiteValues(app: AppContext, email: string, values: Rec
 
   const list = await app.ghl.listCustomValues(locationId, ctx);
   if (!list) throw new DashboardError(409, "Your website is still being built.");
+  // SEO & sharing is a Momentum area: a Foundation author may resend an SEO text unchanged, never change it.
+  if (tierOf(author) !== "momentum") {
+    // "Current" is what the dashboard showed: the live GHL value, or our stored copy when GHL has none (as getSiteValues).
+    const stored = new Map(customValueMap(author).map((entry) => [entry.label, entry.value]));
+    const current = (label: string) => list.find((entry) => entry.name.toLowerCase() === label.toLowerCase())?.value ?? stored.get(label) ?? "";
+    if (wanted.some(([label, value]) => SEO_LABELS.has(label) && value.trim() !== current(label))) throw new PremiumError("seo");
+  }
   const result = { written: [] as string[], missingInGhl: [] as string[] };
   for (const [label, raw] of wanted) {
     let value = raw.trim();
@@ -175,11 +195,27 @@ export async function planOf(app: AppContext, author: Author): Promise<CurrentPl
   try {
     const plan = await currentPlanOf(app, author);
     if (plan && plan.interval !== author.planInterval) await updateAuthor(app.db, author.email, { planInterval: plan.interval });
+    if (plan && plan.tier !== author.planTier) {
+      // An upgrade or downgrade in GHL shows up here within the 2-minute plan memo, even if the webhook was missed.
+      await updateAuthor(app.db, author.email, { planTier: plan.tier });
+      await recordEvent(app.db, author.email, "tier_changed", { from: author.planTier ?? null, to: plan.tier, plan: plan.name, via: "dashboard" });
+      author.planTier = plan.tier;
+    }
     return plan;
   } catch (error) {
     app.log.warn({ email: author.email, message: String(error) }, "plan lookup failed");
     return undefined;
   }
+}
+
+/** "Already upgraded? Refresh": reads the plan from GHL now instead of waiting for the webhook or the 2-minute memo. */
+export async function refreshMyPlan(app: AppContext, email: string): Promise<{ tier: "foundation" | "momentum"; plan: string | null }> {
+  const author = await authorOf(app, email);
+  if (author.locationId) forgetCurrentPlan(author.locationId);
+  // An author the owner manages by hand keeps the tier the owner set; syncPlanState leaves them alone.
+  const result = author.adminManaged ? {} : await syncPlanState(app, email);
+  const fresh = (await getAuthor(app.db, email)) ?? author;
+  return { tier: tierOf(fresh), plan: result.plan ?? null };
 }
 
 export const bookLimitFor = (interval: string | undefined): number => (interval === "year" ? MAX_BOOKS : MONTHLY_BOOK_LIMIT);

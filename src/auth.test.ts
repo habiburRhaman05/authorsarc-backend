@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { buildApp } from "./app.ts";
 import { issueSetupToken } from "./auth/auth.ts";
-import { getAuthor, updateAuthor } from "./db/authors.ts";
+import { getAuthor, replaceAuthor, updateAuthor } from "./db/authors.ts";
 import { amazonCover } from "./services/books.ts";
 import { createTestApp, hasDatabase, type TestApp } from "./testing/support.ts";
 
@@ -107,6 +107,25 @@ describe("logins, author dashboard and owner panel", { skip }, () => {
     assert.ok(t.ghl.calls.every((c) => c.args[0] === "locAnn123" || c.op !== "updateCustomValue"));
   });
 
+  it("SEO & sharing is Momentum: a Foundation author can't change SEO texts, other texts still save", async () => {
+    await updateAuthor(t.app.db, "ann@example.com", { planTier: "foundation" });
+    const fields = ((await server.inject({ method: "GET", url: "/api/me/site", headers: auth(authorToken) })).json() as any).fields as Array<{ label: string; value: string }>;
+    const metaNow = fields.find((f) => f.label === "Meta Title")?.value ?? "";
+    const put = (values: Record<string, string>) => server.inject({ method: "PUT", url: "/api/me/site", headers: auth(authorToken), payload: { values } });
+    for (const label of ["Meta Title", "Meta Description", "Og Title", "Og Description", "Og Image Url", "Site Favicon Url"]) {
+      const res = await put({ [label]: "Changed by Foundation" });
+      assert.equal(res.statusCode, 402, label);
+      assert.equal((res.json() as any).feature, "seo");
+    }
+    const same = await put({ "Book Subtitle": "A new subtitle", "Meta Title": metaNow });
+    assert.equal(same.statusCode, 200, "an unchanged SEO text next to a normal text is fine");
+    assert.ok((same.json() as any).written.includes("Book Subtitle"));
+    await updateAuthor(t.app.db, "ann@example.com", { planTier: "momentum" });
+    const ok = await put({ "Meta Title": "Ann Author | First Book" });
+    assert.equal(ok.statusCode, 200);
+    assert.deepEqual((ok.json() as any).written, ["Meta Title"]);
+  });
+
   it("books CRUD is limited to the author's own books", async () => {
     const created = await server.inject({ method: "POST", url: "/api/me/books", headers: auth(authorToken), payload: { title: "Second", status: "draft" } });
     assert.equal(created.statusCode, 201);
@@ -124,6 +143,13 @@ describe("logins, author dashboard and owner panel", { skip }, () => {
   });
 
   it("reviews CRUD is the author's own and shows on the public reviews list", async () => {
+    // Reviews are a Momentum feature: on Foundation the dashboard is refused and the site list stays empty.
+    await updateAuthor(t.app.db, "ann@example.com", { planTier: "foundation" });
+    const refused = await server.inject({ method: "POST", url: "/api/me/reviews", headers: auth(authorToken), payload: { quote: "Sneaky", name: "X", rating: 5 } });
+    assert.equal(refused.statusCode, 402);
+    assert.equal((refused.json() as any).feature, "reviews");
+    assert.equal((await server.inject({ method: "GET", url: "/api/me/reviews", headers: auth(authorToken) })).statusCode, 402);
+    await updateAuthor(t.app.db, "ann@example.com", { planTier: "momentum" });
     const created = await server.inject({ method: "POST", url: "/api/me/reviews", headers: auth(authorToken), payload: { quote: "Could not put it down.", name: "Mara Ellis", source: "The Quiet Shelf", rating: 5 } });
     assert.equal(created.statusCode, 201);
     const id = (created.json() as any).review.id as number;
@@ -135,7 +161,15 @@ describe("logins, author dashboard and owner panel", { skip }, () => {
     assert.equal(list.reviews.length, 1);
     const pub = (await server.inject({ method: "GET", url: "/api/public/reviews/locAnn123" })).json() as any;
     assert.deepEqual(pub.reviews, [{ quote: "Could not put it down!", name: "Mara Ellis", source: "", rating: 0 }]);
+    // Downgraded to Foundation: the live site shows no reviews (they are kept and come back on Momentum).
+    await updateAuthor(t.app.db, "ann@example.com", { planTier: "foundation" });
+    assert.deepEqual(((await server.inject({ method: "GET", url: "/api/public/reviews/locAnn123" })).json() as any).reviews, []);
+    await updateAuthor(t.app.db, "ann@example.com", { planTier: "momentum" });
+    assert.equal(((await server.inject({ method: "GET", url: "/api/public/reviews/locAnn123" })).json() as any).reviews.length, 1);
 
+    // Another Momentum author still can't touch Ann's review.
+    await replaceAuthor(t.app.db, "lock2@example.com", { name: "Other", status: "content_ready", billingStatus: "active" });
+    await updateAuthor(t.app.db, "lock2@example.com", { planTier: "momentum" });
     const otherToken = await issueSetupToken(t.app.db, "lock2@example.com", { role: "author", now: t.app.now() });
     const other = (await server.inject({ method: "POST", url: "/api/auth/set-password", headers: json, payload: { email: "lock2@example.com", token: otherToken, password: PASSWORD } })).json() as any;
     assert.equal((await server.inject({ method: "DELETE", url: `/api/me/reviews/${id}`, headers: auth(other.token) })).statusCode, 404);
@@ -220,6 +254,12 @@ describe("logins, author dashboard and owner panel", { skip }, () => {
   });
 
   it("conversations: lists the author's inbox, opens and replies only to their own conversations", async () => {
+    await updateAuthor(t.app.db, "ann@example.com", { planTier: "foundation" });
+    for (const [method, url] of [["GET", "/api/me/conversations"], ["GET", "/api/me/conversations/convOwn01"], ["POST", "/api/me/conversations/convOwn01/read"], ["POST", "/api/me/conversations/convOwn01/reply"]] as const) {
+      const res = await server.inject({ method, url, headers: auth(authorToken), ...(method === "POST" ? { payload: { message: "hi" } } : {}) });
+      assert.equal(res.statusCode, 402, `${method} ${url} on Foundation`);
+    }
+    await updateAuthor(t.app.db, "ann@example.com", { planTier: "momentum" });
     t.ghl.conversations = [
       { id: "convOwn01", contactId: "fan1", name: "Fan One", email: "fan1@x.com", phone: "", lastMessage: "Loved it", lastMessageType: "TYPE_SMS", lastMessageAt: "", unread: 1 },
       { id: "convOther1", contactId: "fan2", name: "Stranger", email: "s@x.com", phone: "", lastMessage: "hi", lastMessageType: "TYPE_EMAIL", lastMessageAt: "", unread: 0 },

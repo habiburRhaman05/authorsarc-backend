@@ -29,8 +29,8 @@ describe("plan style and name from the GHL title", () => {
     assert.equal(planStyle("Authorsarc Creative Temp Updated -Basic"), "Creative");
     assert.equal(planStyle("Basic (Minimalist)"), "Minimalist");
     assert.equal(planStyle("WordPress Hosting"), "WordPress Hosting");
-    assert.equal(planName("Authorsarc Modern Temp Updated - basic"), "Basic (Modern)");
-    assert.equal(planName("Basic (Classic)"), "Basic (Classic)");
+    assert.equal(planName("Authorsarc Modern Temp Updated - basic"), "Foundation (Modern)");
+    assert.equal(planName("Basic (Classic)"), "Foundation (Classic)");
     assert.equal(planName("WordPress Hosting"), "WordPress Hosting");
   });
 });

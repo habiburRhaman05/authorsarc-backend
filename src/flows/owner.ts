@@ -4,7 +4,7 @@ import { JOBS, type AppContext } from "../context.ts";
 import { getAuthor, recordEvent, updateAuthor } from "../db/authors.ts";
 import { authorEvents, authors, books, ghlCalls, sessions, users } from "../db/schema.ts";
 import { todayIn } from "../lib/dates.ts";
-import { accessOf } from "./access.ts";
+import { accessOf, tierOf } from "./access.ts";
 import { cancelAuthor, syncPlanState } from "./lifecycle.ts";
 import { onboardingFromRecord } from "./onboarding.ts";
 import { syncBookValues } from "./siteEditor.ts";
@@ -51,6 +51,7 @@ export async function listAuthors(app: AppContext, options: { query?: string | u
         cancelledAt: authors.cancelledAt,
         adminManaged: authors.adminManaged,
         planInterval: authors.planInterval,
+        planTier: authors.planTier,
         createdAt: authors.createdAt,
         hasLogin: sql<boolean>`exists (select 1 from users u where u.email = ${authors.email} and u.password_hash is not null)`,
       })
@@ -62,7 +63,7 @@ export async function listAuthors(app: AppContext, options: { query?: string | u
     app.db.select({ count: sql<number>`count(*)::int` }).from(authors).where(where),
   ]);
   const today = todayIn(app.config.TIMEZONE, app.now());
-  return { authors: rows.map((row) => ({ ...row, locked: accessOf(row, today).locked })), total: count?.count ?? 0, page, pageSize: limit };
+  return { authors: rows.map((row) => ({ ...row, tier: tierOf(row), locked: accessOf(row, today).locked })), total: count?.count ?? 0, page, pageSize: limit };
 }
 
 export async function authorDetail(app: AppContext, emailRaw: string) {
@@ -80,6 +81,7 @@ export async function authorDetail(app: AppContext, emailRaw: string) {
   return {
     author: rest,
     access: accessOf(author, todayIn(app.config.TIMEZONE, app.now())),
+    tier: tierOf(author),
     links: {
       ghlAccount: author.locationId ? `${ghlBase}/v2/location/${author.locationId}/dashboard` : null,
       ghlBilling: author.locationId ? `${ghlBase}/v2/location/${author.locationId}/settings/company-billing` : null,
@@ -144,22 +146,33 @@ export async function reactivateAuthor(app: AppContext, emailRaw: string, option
   return { billingStatus: "active", adminManaged: managed, planInterval: interval };
 }
 
-/** Sets the plan period by hand (it decides the book limit) and/or hands the author back to GHL. */
-export async function setAccess(app: AppContext, emailRaw: string, options: { interval?: unknown; adminManaged?: unknown; by: string }) {
+const TIERS = new Set(["foundation", "momentum"]);
+
+/**
+ * Sets the plan period (it decides the book limit) and/or the plan level by hand, and/or hands the author back to
+ * GHL. A hand-set level only holds while the author is managed by hand: otherwise the next GHL plan sync replaces it.
+ */
+export async function setAccess(app: AppContext, emailRaw: string, options: { interval?: unknown; adminManaged?: unknown; tier?: unknown; by: string }) {
   const { email, author } = await authorOrThrow(app, emailRaw);
-  const patch: { planInterval?: string; adminManaged?: boolean } = {};
+  const patch: { planInterval?: string; adminManaged?: boolean; planTier?: string } = {};
   if (options.interval !== undefined) {
     if (typeof options.interval !== "string" || !INTERVALS.has(options.interval)) throw new DashboardError(400, "The plan period must be month or year.");
     patch.planInterval = options.interval;
   }
   if (typeof options.adminManaged === "boolean") patch.adminManaged = options.adminManaged;
+  if (options.tier !== undefined) {
+    if (typeof options.tier !== "string" || !TIERS.has(options.tier)) throw new DashboardError(400, "The plan level must be foundation or momentum.");
+    const managed = patch.adminManaged ?? author.adminManaged;
+    if (!managed) throw new DashboardError(400, "Turn on \"managed by hand\" first. Otherwise the author's GHL plan decides the level.");
+    patch.planTier = options.tier;
+  }
   if (Object.keys(patch).length === 0) throw new DashboardError(400, "Nothing to change.");
   await updateAuthor(app.db, email, patch);
   await recordEvent(app.db, email, "admin_access_changed", { by: options.by, ...patch });
   // Handed back to GHL: take over whatever GHL says now (plan period, active / cancelled).
   if (patch.adminManaged === false) await syncPlanState(app, email);
   const fresh = (await getAuthor(app.db, email)) ?? author;
-  return { adminManaged: fresh.adminManaged, planInterval: fresh.planInterval, billingStatus: fresh.billingStatus };
+  return { adminManaged: fresh.adminManaged, planInterval: fresh.planInterval, billingStatus: fresh.billingStatus, tier: tierOf(fresh) };
 }
 
 /** Closes an author the same way their own cancel does (site off, dashboard locked). */

@@ -50,6 +50,8 @@ export const authors = pgTable(
     customDomain: text("custom_domain"),
     /** "month" or "year", read from the author's GHL SaaS subscription (decides the book limit). */
     planInterval: text("plan_interval"),
+    /** "foundation" | "momentum": the plan level, read from the GHL SaaS plan title (or set by the owner). Unknown = Foundation. */
+    planTier: text("plan_tier"),
     domainStatus: text("domain_status"),
     /** Set by the owner: access is managed by hand, so GHL plan messages never lock this author. */
     adminManaged: boolean("admin_managed").notNull().default(false),

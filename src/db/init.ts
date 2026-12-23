@@ -83,6 +83,7 @@ const STATEMENTS = [
   `alter table authors add column if not exists signup jsonb`,
   `alter table authors add column if not exists custom_domain text`,
   `alter table authors add column if not exists plan_interval text`,
+  `alter table authors add column if not exists plan_tier text`,
   `alter table authors add column if not exists domain_status text`,
   `alter table authors add column if not exists admin_managed boolean not null default false`,
   `alter table authors add column if not exists tiktok text`,

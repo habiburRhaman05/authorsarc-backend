@@ -66,6 +66,8 @@ const schema = z.object({
 
   /** Trial-expiry and 90-day cleanup only act on emails starting with this (Make parity). Empty = every author. */
   EXPIRE_EMAIL_PREFIX: z.string().default("rakibulhasan.octopidigital"),
+  /** "on": the public plan list (website pricing) also offers the Momentum plans. Off until their features are live. */
+  MOMENTUM_PUBLIC: z.enum(["on", "off"]).default("off"),
   CHECKOUT_URL: z.string().url().default("https://authorsarc.com/authorarc-foundation-base"),
   SUPPORT_EMAIL: z.string().default("plottwist@authorsarc.com"),
   /** Amazon affiliate tag added to every book link. */

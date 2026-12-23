@@ -3,7 +3,7 @@ import type { AppContext } from "../context.ts";
 import { findAuthorByLocation } from "../db/authors.ts";
 import { books, reviews } from "../db/schema.ts";
 import { tagAmazonUrl } from "../lib/amazon.ts";
-import { accessOf } from "./access.ts";
+import { accessOf, tierOf } from "./access.ts";
 import { todayIn } from "../lib/dates.ts";
 
 /** Public fields of an author's books, for the /books page embed on their GHL site. */
@@ -36,6 +36,8 @@ export async function publicReviews(app: AppContext, locationId: string) {
   if (!/^[A-Za-z0-9]{8,40}$/.test(locationId)) return undefined;
   const author = await findAuthorByLocation(app.db, locationId);
   if (!author || author.cancelledAt) return undefined;
+  // Reviews are a Momentum feature: on a Foundation plan the site's reviews section stays hidden (empty list).
+  if (tierOf(author) !== "momentum") return { reviews: [] };
   const rows = await app.db.select().from(reviews).where(eq(reviews.authorEmail, author.email)).orderBy(asc(reviews.sortOrder), asc(reviews.id));
   return { reviews: rows.map((row) => ({ quote: row.quote, name: row.name, source: row.source ?? "", rating: row.rating ?? 0 })) };
 }

@@ -126,7 +126,7 @@ export async function handleInvoicePaid(app: AppContext, body: Query): Promise<{
  * status (GHL "active" -> active, "canceled" -> site switched off like our own cancel). Never throws.
  * Called by /hooks/plan-changed and when a payment webhook arrives for an author who already exists (upgrades).
  */
-export async function syncPlanState(app: AppContext, email: string): Promise<{ plan?: string; interval?: string; status?: string }> {
+export async function syncPlanState(app: AppContext, email: string): Promise<{ plan?: string; interval?: string; status?: string; tier?: string }> {
   const author = await getAuthor(app.db, email);
   if (!author?.locationId) return {};
   if (author.adminManaged) {
@@ -138,6 +138,10 @@ export async function syncPlanState(app: AppContext, email: string): Promise<{ p
     const plan = await currentPlanOf(app, author);
     if (!plan) return {};
     if (plan.interval !== author.planInterval) await updateAuthor(app.db, email, { planInterval: plan.interval });
+    if (plan.tier !== author.planTier) {
+      await updateAuthor(app.db, email, { planTier: plan.tier });
+      await recordEvent(app.db, email, "tier_changed", { from: author.planTier ?? null, to: plan.tier, plan: plan.name });
+    }
     const status = plan.status.toLowerCase();
     const billing = author.billingStatus ?? "";
     if ((status === "canceled" || status === "cancelled") && billing !== "cancelled") {
@@ -146,8 +150,8 @@ export async function syncPlanState(app: AppContext, email: string): Promise<{ p
       await updateAuthor(app.db, email, { billingStatus: "active", cancelledAt: null });
       if (billing === "cancelled" || author.cancelledAt) await app.queue.enqueue(JOBS.siteActive, { email, active: true });
     }
-    await recordEvent(app.db, email, "plan_synced", { plan: plan.name, interval: plan.interval, status: plan.status });
-    return { plan: plan.name, interval: plan.interval, status: plan.status };
+    await recordEvent(app.db, email, "plan_synced", { plan: plan.name, interval: plan.interval, status: plan.status, tier: plan.tier });
+    return { plan: plan.name, interval: plan.interval, status: plan.status, tier: plan.tier };
   } catch (error) {
     app.log.warn({ email, message: String(error) }, "plan sync failed");
     return {};

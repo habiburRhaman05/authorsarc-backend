@@ -18,10 +18,12 @@ import {
   saveSiteValues,
   updateBook,
   reviewSchema, listReviews, createReview, updateReview, deleteReview,
+  refreshMyPlan,
+  PremiumError,
 } from "../flows/siteEditor.ts";
 
 import { getAuthor } from "../db/authors.ts";
-import { accessOf, type Access } from "../flows/access.ts";
+import { accessOf, PREMIUM_FEATURES, PREMIUM_MESSAGE, READY_FEATURES, tierOf, type Access, type PremiumFeature, type Tier } from "../flows/access.ts";
 import { todayIn } from "../lib/dates.ts";
 import { listInbox, markConversationRead, readConversation, replyToConversation } from "../flows/inbox.ts";
 
@@ -53,6 +55,7 @@ export function registerDashboardRoutes(server: FastifyInstance, app: AppContext
   const replyLimit = limiter(30, 60 * 60_000);
 
   const fail = (reply: FastifyReply, error: unknown) => {
+    if (error instanceof PremiumError) return reply.code(402).send({ error: error.message, code: "premium_required", feature: error.feature });
     if (error instanceof AuthError || error instanceof DashboardError) return reply.code(error.status).send({ error: error.message });
     app.log.error({ message: error instanceof Error ? error.message : String(error) }, "dashboard request failed");
     return reply.code(503).send({ error: "Something went wrong on our side. Please try again in a minute." });
@@ -64,22 +67,34 @@ export function registerDashboardRoutes(server: FastifyInstance, app: AppContext
    * A cancelled / trial-ended author can still log in, but is LOCKED: only the plan screen works (see allowLocked).
    * Every other author route is refused here on the server, whatever the page shows.
    */
-  const accessFor = async (email: string): Promise<Access> => {
+  const accessFor = async (email: string): Promise<Access & { tier: Tier }> => {
     const author = await getAuthor(app.db, email);
-    return author ? accessOf(author, todayIn(app.config.TIMEZONE, app.now())) : { locked: false, reason: null, message: "" };
+    const access = author ? accessOf(author, todayIn(app.config.TIMEZONE, app.now())) : { locked: false, reason: null, message: "" };
+    return { ...access, tier: tierOf(author) };
   };
 
-  /** Runs the handler only for a signed-in user with the given role. */
+  /**
+   * Runs the handler only for a signed-in user with the given role.
+   * premium: the route belongs to a Momentum feature. A Foundation author gets 402 "premium_required" from the
+   * server (the stored plan level is checked on every call, so hiding the tab in the page is never the only lock).
+   */
   const as =
-    (role: "author" | "owner", handler: (user: User, request: FastifyRequest, reply: FastifyReply) => Promise<unknown>, options: { allowLocked?: boolean } = {}) =>
+    (
+      role: "author" | "owner",
+      handler: (user: User, request: FastifyRequest, reply: FastifyReply) => Promise<unknown>,
+      options: { allowLocked?: boolean; premium?: PremiumFeature } = {},
+    ) =>
     async (request: FastifyRequest, reply: FastifyReply) => {
       try {
         const user = await userOf(request);
         if (!user) return reply.code(401).send({ error: "Please log in." });
         if (user.role !== role) return reply.code(403).send({ error: "You do not have access to this." });
-        if (role === "author" && !options.allowLocked) {
+        if (role === "author" && (!options.allowLocked || options.premium)) {
           const access = await accessFor(user.email);
           if (access.locked) return reply.code(403).send({ error: access.message, locked: true, reason: access.reason });
+          if (options.premium && access.tier !== "momentum") {
+            return reply.code(402).header("cache-control", "no-store").send({ error: PREMIUM_MESSAGE, code: "premium_required", feature: options.premium });
+          }
         }
         reply.header("cache-control", "no-store");
         return await handler(user, request, reply);
@@ -119,8 +134,9 @@ export function registerDashboardRoutes(server: FastifyInstance, app: AppContext
     try {
       const user = await userOf(request);
       if (!user) return reply.code(401).send({ error: "Please log in." });
-      const access = user.role === "author" ? await accessFor(user.email) : { locked: false, reason: null, message: "" };
-      return reply.header("cache-control", "no-store").send({ user: publicUser(user), access });
+      const full = user.role === "author" ? await accessFor(user.email) : undefined;
+      const access = full ? { locked: full.locked, reason: full.reason, message: full.message } : { locked: false, reason: null, message: "" };
+      return reply.header("cache-control", "no-store").send({ user: publicUser(user), access, ...(full ? { tier: full.tier } : {}) });
     } catch (error) {
       return fail(reply, error);
     }
@@ -148,6 +164,22 @@ export function registerDashboardRoutes(server: FastifyInstance, app: AppContext
   // ---- Author dashboard (only their own data: the email always comes from the session) ----
   // The one dashboard call a locked author may make: it returns only their plan and the upgrade link.
   server.get("/api/me/overview", as("author", async (user, _request, reply) => reply.send(await authorOverview(app, user.email)), { allowLocked: true }));
+
+  // "Already upgraded? Refresh": re-reads the GHL plan now. Allowed while locked (it can also bring a paid author back).
+  const refreshLimit = limiter(6, 60_000);
+  server.post(
+    "/api/me/plan/refresh",
+    as("author", async (user, _request, reply) => {
+      if (!refreshLimit(user.email)) return reply.code(429).send({ error: "Please wait a minute before checking again." });
+      return reply.send(await refreshMyPlan(app, user.email));
+    }, { allowLocked: true }),
+  );
+
+  // Momentum areas. Each is behind the server-side plan check (402 for Foundation). The screens are filled in
+  // feature by feature (email series, lead magnet, shop...); until then a Momentum author sees "being prepared".
+  for (const feature of PREMIUM_FEATURES) {
+    server.get(`/api/me/premium/${feature}`, as("author", async (_user, _request, reply) => reply.send({ feature, unlocked: true, ready: READY_FEATURES.has(feature) }), { premium: feature }));
+  }
   server.get("/api/me/site", as("author", async (user, _request, reply) => reply.send(await getSiteValues(app, user.email))));
   server.put(
     "/api/me/site",
@@ -179,17 +211,17 @@ export function registerDashboardRoutes(server: FastifyInstance, app: AppContext
     as("author", async (user, request, reply) => {
       const q = (request.query as Params)["q"];
       return reply.send(await listInbox(app, user.email, typeof q === "string" ? q : undefined));
-    }),
+    }, { premium: "inbox" }),
   );
   const conversationId = (request: FastifyRequest) => String((request.params as Params)["id"] ?? "");
-  server.get("/api/me/conversations/:id", as("author", async (user, request, reply) => reply.send(await readConversation(app, user.email, conversationId(request)))));
-  server.post("/api/me/conversations/:id/read", as("author", async (user, request, reply) => reply.send(await markConversationRead(app, user.email, conversationId(request)))));
+  server.get("/api/me/conversations/:id", as("author", async (user, request, reply) => reply.send(await readConversation(app, user.email, conversationId(request))), { premium: "inbox" }));
+  server.post("/api/me/conversations/:id/read", as("author", async (user, request, reply) => reply.send(await markConversationRead(app, user.email, conversationId(request))), { premium: "inbox" }));
   server.post(
     "/api/me/conversations/:id/reply",
     as("author", async (user, request, reply) => {
       if (!replyLimit(user.email)) return reply.code(429).send({ error: "You're sending messages very fast. Wait a minute and try again." });
       return reply.send(await replyToConversation(app, user.email, conversationId(request), ((request.body ?? {}) as Params)["message"]));
-    }),
+    }, { premium: "inbox" }),
   );
   // Image upload (book cover, back cover, author photo, site logo). Returns a link the page then saves.
   const uploadLimit = limiter(40, 60 * 60_000);
@@ -217,15 +249,15 @@ export function registerDashboardRoutes(server: FastifyInstance, app: AppContext
     if (!parsed.success) throw new DashboardError(400, `Check: ${parsed.error.issues.map((issue) => issue.path.join(".")).join(", ")}`);
     return parsed.data;
   };
-  server.get("/api/me/reviews", as("author", async (user, _request, reply) => reply.send({ reviews: await listReviews(app, user.email) })));
-  server.post("/api/me/reviews", as("author", async (user, request, reply) => reply.code(201).send({ review: await createReview(app, user.email, reviewBody(request)) })));
-  server.put("/api/me/reviews/:id", as("author", async (user, request, reply) => reply.send({ review: await updateReview(app, user.email, bookId(request), reviewBody(request)) })));
+  server.get("/api/me/reviews", as("author", async (user, _request, reply) => reply.send({ reviews: await listReviews(app, user.email) }), { premium: "reviews" }));
+  server.post("/api/me/reviews", as("author", async (user, request, reply) => reply.code(201).send({ review: await createReview(app, user.email, reviewBody(request)) }), { premium: "reviews" }));
+  server.put("/api/me/reviews/:id", as("author", async (user, request, reply) => reply.send({ review: await updateReview(app, user.email, bookId(request), reviewBody(request)) }), { premium: "reviews" }));
   server.delete(
     "/api/me/reviews/:id",
     as("author", async (user, request, reply) => {
       await deleteReview(app, user.email, bookId(request));
       return reply.send({ ok: true });
-    }),
+    }, { premium: "reviews" }),
   );
   server.delete(
     "/api/me/books/:id",
