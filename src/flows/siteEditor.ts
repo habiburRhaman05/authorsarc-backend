@@ -12,6 +12,7 @@ import { currentPlanOf, forgetCurrentPlan, type CurrentPlan } from "./plans.ts";
 import { refreshDomainStatus } from "./domainCheck.ts";
 import { changeTier } from "./tiers.ts";
 import { EMAIL_FIELD_LABELS, queueEmailRefresh } from "./emails.ts";
+import { fanDownloadCounts } from "./downloads.ts";
 import { accessOf, PREMIUM_FEATURES, PREMIUM_MESSAGE, SEO_LABELS, tierOf } from "./access.ts";
 import { todayIn } from "../lib/dates.ts";
 import { socialUrl } from "../lib/links.ts";
@@ -423,7 +424,9 @@ export async function listFans(app: AppContext, email: string, options: { page: 
   if (!author.locationId) return { fans: [], total: 0, page: 1 };
   const page = Math.max(1, Math.min(500, options.page));
   const result = await app.ghl.listFans(author.locationId, { page, limit: 25, query: options.query?.slice(0, 100) }, { flow: "fans", email });
-  return { ...result, page };
+  // Free-book downloads per fan (Momentum): from our own records, no extra GHL calls.
+  const counts = tierOf(author) === "momentum" ? await fanDownloadCounts(app, email, result.fans.map((fan) => fan.id)) : {};
+  return { ...result, fans: result.fans.map((fan) => ({ ...fan, downloads: counts[fan.id] ?? 0 })), page };
 }
 
 // ---- Subscription and domain ----
@@ -453,7 +456,7 @@ export async function requestDomain(app: AppContext, email: string, raw: unknown
 // ---- Image uploads from the dashboard (cover, back cover, photo, logo) ----
 
 const UPLOAD_TYPES = new Map([["image/jpeg", "jpg"], ["image/png", "png"], ["image/webp", "webp"]]);
-export const UPLOAD_KINDS = new Set(["cover", "backCover", "photo", "logo", "favicon", "ogImage"]);
+export const UPLOAD_KINDS = new Set(["cover", "backCover", "photo", "logo", "favicon", "ogImage", "leadMagnetCover"]);
 const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
 
 /** Stores an image in the media library and returns its public link; the dashboard then saves it on the book or the site. */

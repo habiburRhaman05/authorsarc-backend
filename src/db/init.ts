@@ -85,6 +85,29 @@ const STATEMENTS = [
   `alter table authors add column if not exists plan_interval text`,
   `alter table authors add column if not exists plan_tier text`,
   `alter table authors add column if not exists series_enabled boolean not null default true`,
+  `create table if not exists lead_magnets (
+    author_email text primary key,
+    title text not null default '', subtitle text not null default '', message text not null default '',
+    cover_url text, file_key text, file_name text, file_size integer, file_type text,
+    active boolean not null default false,
+    updated_at timestamptz not null default now()
+  )`,
+  `create table if not exists download_codes (
+    id bigserial primary key,
+    author_email text not null, location_id text not null, contact_id text, fan_email text not null,
+    token text not null unique, code_hash text not null,
+    status text not null default 'new', attempts integer not null default 0, locked_until timestamptz,
+    created_at timestamptz not null default now(), expires_at timestamptz not null,
+    used_at timestamptz, window_until timestamptz
+  )`,
+  `create index if not exists download_codes_fan_idx on download_codes (location_id, fan_email)`,
+  `create index if not exists download_codes_author_idx on download_codes (author_email, created_at)`,
+  `create table if not exists downloads (
+    id bigserial primary key,
+    code_id bigint not null, author_email text not null, contact_id text, ip_hash text,
+    created_at timestamptz not null default now()
+  )`,
+  `create index if not exists downloads_author_idx on downloads (author_email, created_at)`,
   `create table if not exists author_emails (
     author_email text not null,
     key text not null,

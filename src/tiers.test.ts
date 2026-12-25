@@ -152,9 +152,9 @@ describe("Foundation / Momentum: plan list and the premium lock", { skip }, () =
     const overview = (await server.inject({ method: "GET", url: "/api/me/overview", headers: auth(token) })).json() as any;
     assert.equal(overview.tier, "momentum", "the dashboard load reads the live plan");
     assert.equal(overview.plan.tier, "momentum");
-    const ok = await premium("lead-magnet");
+    const ok = await premium("products");
     assert.equal(ok.statusCode, 200);
-    assert.deepEqual(ok.json(), { feature: "lead-magnet", unlocked: true, ready: false });
+    assert.deepEqual(ok.json(), { feature: "products", unlocked: true, ready: false });
     assert.deepEqual((await premium("emails")).json(), { feature: "emails", unlocked: true, ready: true });
 
     onPlan("6aaaaaaaa1-y");

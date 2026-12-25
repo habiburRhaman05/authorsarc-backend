@@ -1,5 +1,7 @@
 import type { AppContext } from "../context.ts";
 import { findAuthorByLocation } from "../db/authors.ts";
+import type { Author } from "../db/schema.ts";
+import { prepareSignupDelivery } from "./downloads.ts";
 
 /**
  * Forms on an author's own website (the template's "Join the reader list" and "Send a message" forms).
@@ -36,8 +38,18 @@ export async function submitSiteForm(app: AppContext, locationId: string, input:
   if (!author || author.cancelledAt) return { status: 404, body: { error: "This form is not connected yet." } };
 
   const source = kind === "fan" ? "Website: reader list" : "Website: contact form";
+  // Free book (lead magnet): the fan's link and code go into the same save that adds the fan-club tag.
+  // A problem here must never lose the signup: the fan is saved without the book, and the author can send it later.
+  let delivery: Awaited<ReturnType<typeof prepareSignupDelivery>>;
+  if (kind === "fan") {
+    try {
+      delivery = await prepareSignupDelivery(app, author as Author & { locationId: string }, { email, firstName });
+    } catch (error) {
+      app.log.error({ route: "site-form", locationId, message: error instanceof Error ? error.message : String(error) }, "lead magnet: code not issued");
+    }
+  }
   try {
-    await app.ghl.addSiteLead(
+    const saved = await app.ghl.addSiteLead(
       locationId,
       {
         firstName,
@@ -47,9 +59,15 @@ export async function submitSiteForm(app: AppContext, locationId: string, input:
         source,
         tags: TAGS[kind] as string[],
         note: kind === "contact" ? `Message from the website contact form:\n\n${message}` : "",
+        ...(delivery ? { customFields: delivery.customFields } : {}),
       },
       { flow: "site-form", email: author.email },
     );
+    if (delivery) {
+      await delivery.afterSave(saved.id, saved.tagsBefore).catch((error: unknown) =>
+        app.log.error({ route: "site-form", locationId, message: error instanceof Error ? error.message : String(error) }, "lead magnet: delivery after signup failed"),
+      );
+    }
     return { status: 200, body: { ok: true } };
   } catch (error) {
     app.log.error({ route: "site-form", locationId, message: error instanceof Error ? error.message : String(error) }, "site form failed");

@@ -133,7 +133,7 @@ export class EmailError extends Error {
 }
 
 const ctxOf = (email: string) => ({ flow: "emails", email });
-const findValue = (list: CustomValue[], name: string) => list.find((entry) => entry.name.trim().toLowerCase() === name.toLowerCase());
+export const findValue = (list: CustomValue[], name: string) => list.find((entry) => entry.name.trim().toLowerCase() === name.toLowerCase());
 
 /** The author's site address: the connected custom domain, else the preview link. */
 function websiteOf(author: Author): string {
@@ -164,7 +164,7 @@ async function stored(app: AppContext, email: string) {
   return new Map(rows.map((row) => [row.key, row]));
 }
 
-async function writeValue(app: AppContext, locationId: string, list: CustomValue[], name: string, value: string, email: string): Promise<boolean> {
+export async function writeValue(app: AppContext, locationId: string, list: CustomValue[], name: string, value: string, email: string): Promise<boolean> {
   const existing = findValue(list, name);
   if (existing) {
     if ((existing.value ?? "") === value) return false;
@@ -344,7 +344,7 @@ export async function sendTestEmail(app: AppContext, email: string, key: unknown
     .replace(/\{\{contact\.(first_name|name)\}\}/g, (values.author_name.split(" ")[0] ?? "") || "there")
     .replace(/\{\{contact\.[a-z_]+\}\}/g, "");
   // The author as a contact in their own sub-account, tagged so no fan workflow picks them up.
-  const contactId = await app.ghl.addSiteLead(
+  const { id: contactId } = await app.ghl.addSiteLead(
     author.locationId,
     { firstName: (author.name ?? "").split(" ")[0] ?? "", lastName: "", email, phone: "", source: "AuthorsARC test email", tags: ["aa-test-email"], note: "" },
     ctxOf(email),

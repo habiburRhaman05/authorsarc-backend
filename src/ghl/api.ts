@@ -14,10 +14,19 @@ export interface SiteLead {
   source: string;
   tags: string[];
   note: string;
+  /** Contact custom fields saved in the same upsert (before any tag starts a workflow). */
+  customFields?: Array<{ id: string; field_value: string }>;
+}
+
+/** A contact custom field the backend needs in an author's sub-account. */
+export interface ContactFieldDef {
+  key: string;
+  name: string;
+  dataType: "TEXT" | "LARGE_TEXT" | "NUMERICAL" | "DATE";
 }
 
 interface ContactResponse {
-  contact?: { id?: string };
+  contact?: { id?: string; tags?: unknown };
 }
 interface FunnelList {
   funnels?: Array<{ _id?: string; id?: string; name?: string }>;
@@ -92,7 +101,12 @@ export interface GhlPort {
   /** Adds a note to a contact (contact-form messages). */
   addNote(contactId: string, body: string, ctx: GhlContext): Promise<void>;
   /** A visitor of an author's website (fan-club signup or contact message) becomes a contact in that author's sub-account. */
-  addSiteLead(locationId: string, lead: SiteLead, ctx: GhlContext): Promise<string>;
+  addSiteLead(locationId: string, lead: SiteLead, ctx: GhlContext): Promise<{ id: string; tagsBefore: string[] }>;
+  /** Ids of contact custom fields in a sub-account, found by key or name, created when missing. */
+  locationContactFields(locationId: string, defs: ContactFieldDef[], ctx: GhlContext): Promise<Record<string, string>>;
+  /** A contact in an author's sub-account. */
+  getLocationContact(locationId: string, contactId: string, ctx: GhlContext): Promise<{ email: string; firstName: string; tags: string[] } | undefined>;
+  updateLocationContact(locationId: string, contactId: string, body: Record<string, unknown>, ctx: GhlContext): Promise<boolean>;
   getContact(contactId: string, ctx: GhlContext): Promise<{ email: string; website: string; companyName: string; tags: string[] } | undefined>;
   updateContact(contactId: string, body: Record<string, unknown>, ctx: GhlContext): Promise<boolean>;
   listCustomValues(locationId: string, ctx: GhlContext): Promise<CustomValue[] | undefined>;
@@ -239,21 +253,71 @@ export class GhlApi implements GhlPort {
     });
   }
 
-  async addSiteLead(locationId: string, lead: SiteLead, ctx: GhlContext): Promise<string> {
+  async addSiteLead(locationId: string, lead: SiteLead, ctx: GhlContext): Promise<{ id: string; tagsBefore: string[] }> {
     const name = `${lead.firstName} ${lead.lastName}`.trim();
     const response = await this.#client.request<ContactResponse>({
       method: "POST",
       path: "/contacts/upsert",
-      body: { locationId, email: lead.email, firstName: lead.firstName, lastName: lead.lastName, name, source: lead.source, ...(lead.phone ? { phone: lead.phone } : {}) },
+      body: {
+        locationId, email: lead.email, firstName: lead.firstName, lastName: lead.lastName, name, source: lead.source,
+        ...(lead.phone ? { phone: lead.phone } : {}),
+        ...(lead.customFields?.length ? { customFields: lead.customFields } : {}),
+      },
       locationId,
       ctx,
     });
     const id = response.data.contact?.id;
     if (!id) throw new Error("GHL contact upsert returned no contact id");
+    const rawTags = response.data.contact?.tags;
+    const tagsBefore = Array.isArray(rawTags) ? rawTags.map((tag) => String(tag).toLowerCase()) : [];
     // Tags are added (never replaced), so a returning fan keeps the tags they already had.
     if (lead.tags.length) await this.#client.request({ method: "POST", path: `/contacts/${id}/tags`, body: { tags: lead.tags }, locationId, ctx });
     if (lead.note) await this.#client.request({ method: "POST", path: `/contacts/${id}/notes`, body: { body: lead.note }, locationId, ctx });
-    return id;
+    return { id, tagsBefore };
+  }
+
+  readonly #locationFieldIds = new Map<string, string>();
+  async locationContactFields(locationId: string, defs: ContactFieldDef[], ctx: GhlContext): Promise<Record<string, string>> {
+    const out: Record<string, string> = {};
+    const missing = defs.filter((def) => {
+      const cached = this.#locationFieldIds.get(`${locationId}:${def.key}`);
+      if (cached) out[def.key] = cached;
+      return !cached;
+    });
+    if (missing.length === 0) return out;
+    const path = `/locations/${locationId}/customFields`;
+    const plain = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const list = await this.#client.request<{ customFields?: Array<{ id: string; name?: string; fieldKey?: string }> }>({ method: "GET", path, query: { model: "contact" }, locationId, ctx });
+    if (!list.ok) throw new Error(`GHL custom field list failed (${list.status})`);
+    for (const def of missing) {
+      const found = (list.data.customFields ?? []).find(
+        (field) => plain((field.fieldKey ?? "").replace(/^contact\./, "")) === plain(def.key) || plain(field.name ?? "") === plain(def.name),
+      );
+      let id = found?.id;
+      if (!id) {
+        const created = await this.#client.request<{ customField?: { id?: string } }>({ method: "POST", path, body: { name: def.name, dataType: def.dataType, model: "contact" }, locationId, ctx });
+        id = created.data.customField?.id;
+      }
+      if (!id) throw new Error(`GHL custom field ${def.key} could not be found or created`);
+      this.#locationFieldIds.set(`${locationId}:${def.key}`, id);
+      out[def.key] = id;
+    }
+    return out;
+  }
+
+  async getLocationContact(locationId: string, contactId: string, ctx: GhlContext): Promise<{ email: string; firstName: string; tags: string[] } | undefined> {
+    const response = await this.#client.request<{ contact?: Record<string, unknown> }>({ method: "GET", path: `/contacts/${contactId}`, locationId, allowError: true, ctx });
+    const contact = response.data?.contact;
+    if (!response.ok || !contact) return undefined;
+    if (typeof contact["locationId"] === "string" && contact["locationId"] !== locationId) return undefined;
+    const text = (value: unknown): string => (typeof value === "string" ? value : "");
+    const tags = Array.isArray(contact["tags"]) ? (contact["tags"] as unknown[]).map((tag) => String(tag).toLowerCase()) : [];
+    return { email: text(contact["email"]).toLowerCase(), firstName: text(contact["firstName"]), tags };
+  }
+
+  async updateLocationContact(locationId: string, contactId: string, body: Record<string, unknown>, ctx: GhlContext): Promise<boolean> {
+    const response = await this.#client.request({ method: "PUT", path: `/contacts/${contactId}`, body, locationId, allowError: true, ctx });
+    return response.ok;
   }
 
   async addNote(contactId: string, body: string, ctx: GhlContext): Promise<void> {

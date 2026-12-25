@@ -12,10 +12,12 @@ import { accountView, cancelView, handleInvoicePaid, reactivateView, type HtmlRe
 import { parseOnboarding } from "./flows/onboarding.ts";
 import { deletePlanLink, getPlans, setPlanLink } from "./flows/plans.ts";
 import { booksEmbedScript, publicBooks, publicReviews, siteStatus } from "./flows/publicBooks.ts";
+import { publicLeadMagnet } from "./flows/leadMagnet.ts";
+import { downloadFile, downloadPage, resendCode, submitCode, type PageResult } from "./flows/downloads.ts";
 import { submitSiteForm } from "./flows/siteForms.ts";
 import { buildStatus, handleSignup, SignupConflict, signupSchema, type UploadedFile } from "./flows/signup.ts";
 import { adminAllowed, registerDashboardRoutes } from "./routes/dashboard.ts";
-import { recordEvent } from "./db/authors.ts";
+import { findAuthorByLocation, recordEvent } from "./db/authors.ts";
 import { connectedPage, oauthErrorPage } from "./pages.ts";
 
 type Params = Record<string, unknown>;
@@ -34,7 +36,14 @@ function keyMatches(expected: string, given: unknown): boolean {
 }
 
 export async function buildApp(app: AppContext): Promise<FastifyInstance> {
-  const server = Fastify({ logger: false, bodyLimit: 20 * 1024 * 1024 });
+  // trustProxy: only nginx on this machine; its X-Forwarded-For gives the visitor's real IP (rate limits per visitor).
+  const server = Fastify({ logger: false, bodyLimit: 20 * 1024 * 1024, trustProxy: "127.0.0.1" });
+  // The visitor's address for rate limits. Traffic comes Cloudflare -> nginx (this machine) -> us, so Cloudflare's
+  // CF-Connecting-IP names the visitor; otherwise the address nginx forwarded (trustProxy: local nginx only).
+  const visitorIp = (request: FastifyRequest): string => {
+    const cf = request.headers["cf-connecting-ip"];
+    return typeof cf === "string" && /^[0-9a-fA-F:.]{3,45}$/.test(cf) ? cf : request.ip;
+  };
   await server.register(formbody);
   await server.register(multipart, { limits: { fileSize: 10 * 1024 * 1024, files: 4, fields: 50 } });
 
@@ -183,13 +192,33 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
   const formHits = new Map<string, { count: number; reset: number }>();
   server.post("/api/public/forms/:locationId", async (request, reply) => {
     const now = Date.now();
-    const hit = formHits.get(request.ip);
+    const ip = visitorIp(request);
+    const hit = formHits.get(ip);
     if (!hit || hit.reset < now) {
       if (formHits.size > 10_000) formHits.clear();
-      formHits.set(request.ip, { count: 1, reset: now + 3_600_000 });
+      formHits.set(ip, { count: 1, reset: now + 3_600_000 });
     } else if (++hit.count > 10) return reply.code(429).send({ error: "Too many tries. Please try again later." });
     const result = await submitSiteForm(app, String((request.params as Params)["locationId"] ?? ""), params(request));
     return reply.code(result.status).send(result.body);
+  });
+  // Free book card on the author's website (no file information, ever).
+  server.get("/api/public/lead-magnet/:locationId", async (request, reply) => {
+    const locationId = String((request.params as Params)["locationId"] ?? "");
+    const author = /^[A-Za-z0-9]{8,40}$/.test(locationId) ? await findAuthorByLocation(app.db, locationId) : undefined;
+    return reply.header("cache-control", "public, max-age=60").send(await publicLeadMagnet(app, author));
+  });
+  // Free book download page: GET shows it (never uses the code), POST checks the code, /file streams the file.
+  const pageReply = (reply: FastifyReply, result: PageResult) => reply.code(result.status).headers(result.headers).send(result.body);
+  const tokenOf = (request: FastifyRequest) => String((request.params as Params)["token"] ?? "");
+  server.get("/d/:token", async (request, reply) => pageReply(reply, await downloadPage(app, tokenOf(request), request.headers.cookie)));
+  server.post("/d/:token", async (request, reply) =>
+    pageReply(reply, await submitCode(app, tokenOf(request), ((request.body ?? {}) as Params)["code"], visitorIp(request), request.headers.cookie)),
+  );
+  server.post("/d/:token/resend", async (request, reply) => pageReply(reply, await resendCode(app, tokenOf(request), visitorIp(request), request.headers.cookie)));
+  server.get("/d/:token/file", async (request, reply) => {
+    const result = await downloadFile(app, tokenOf(request), request.headers.cookie);
+    if ("error" in result) return pageReply(reply, result.error);
+    return reply.headers(result.headers).send(result.stream);
   });
   // Does this author's website show? (subscription / trial check, asked by every page of the site on load)
   server.get("/api/public/site-status/:locationId", async (request, reply) => {
@@ -204,7 +233,7 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
   // ISBN -> book details, to pre-fill the form.
   const isbnHits = new Map<string, { count: number; reset: number }>();
   server.get("/api/isbn/:isbn", async (request, reply) => {
-    const ip = request.ip;
+    const ip = visitorIp(request);
     const now = Date.now();
     const hit = isbnHits.get(ip);
     if (!hit || hit.reset < now) isbnHits.set(ip, { count: 1, reset: now + 60_000 });
@@ -221,7 +250,7 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
   // The get-started form (JSON, or multipart when a photo / cover image is attached).
   const signupHits = new Map<string, { count: number; reset: number }>();
   server.post("/api/get-started", async (request, reply) => {
-    const ip = request.ip;
+    const ip = visitorIp(request);
     const now = Date.now();
     const hit = signupHits.get(ip);
     if (!hit || hit.reset < now) signupHits.set(ip, { count: 1, reset: now + 3_600_000 });
@@ -267,10 +296,10 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
   const newsletterHits = new Map<string, { count: number; reset: number }>();
   server.post("/api/newsletter", async (request, reply) => {
     const now = Date.now();
-    const hit = newsletterHits.get(request.ip);
+    const hit = newsletterHits.get(visitorIp(request));
     if (!hit || hit.reset < now) {
       if (newsletterHits.size > 10_000) newsletterHits.clear();
-      newsletterHits.set(request.ip, { count: 1, reset: now + 3_600_000 });
+      newsletterHits.set(visitorIp(request), { count: 1, reset: now + 3_600_000 });
     } else if (++hit.count > 10) return reply.code(429).send({ error: "Too many tries. Please try again later." });
     const body = params(request);
     const name = (typeof body["name"] === "string" ? body["name"] : "").trim().replace(/\s+/g, " ").slice(0, 80);
@@ -295,10 +324,10 @@ export async function buildApp(app: AppContext): Promise<FastifyInstance> {
   const contactHits = new Map<string, { count: number; reset: number }>();
   server.post("/api/contact", async (request, reply) => {
     const now = Date.now();
-    const hit = contactHits.get(request.ip);
+    const hit = contactHits.get(visitorIp(request));
     if (!hit || hit.reset < now) {
       if (contactHits.size > 10_000) contactHits.clear();
-      contactHits.set(request.ip, { count: 1, reset: now + 3_600_000 });
+      contactHits.set(visitorIp(request), { count: 1, reset: now + 3_600_000 });
     } else if (++hit.count > 5) return reply.code(429).send({ error: "Too many messages. Please try again later." });
     const body = params(request);
     const text = (key: string, max: number): string => (typeof body[key] === "string" ? (body[key] as string) : "").trim().replace(/[ \t]+/g, " ").slice(0, max);

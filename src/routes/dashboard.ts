@@ -27,6 +27,8 @@ import { accessOf, PREMIUM_FEATURES, PREMIUM_MESSAGE, READY_FEATURES, tierOf, ty
 import { todayIn } from "../lib/dates.ts";
 import { listInbox, markConversationRead, readConversation, replyToConversation } from "../flows/inbox.ts";
 import { EmailError, listEmails, resetEmail, saveEmail, sendTestEmail, setSeriesEnabled } from "../flows/emails.ts";
+import { getMyLeadMagnet, LeadMagnetError, MAX_FILE_BYTES, saveMyLeadMagnet, uploadMyLeadMagnetFile } from "../flows/leadMagnet.ts";
+import { leadMagnetStats, sendFreeBookToFan } from "../flows/downloads.ts";
 
 type Params = Record<string, unknown>;
 
@@ -57,7 +59,7 @@ export function registerDashboardRoutes(server: FastifyInstance, app: AppContext
 
   const fail = (reply: FastifyReply, error: unknown) => {
     if (error instanceof PremiumError) return reply.code(402).send({ error: error.message, code: "premium_required", feature: error.feature });
-    if (error instanceof AuthError || error instanceof DashboardError || error instanceof EmailError) return reply.code(error.status).send({ error: error.message });
+    if (error instanceof AuthError || error instanceof DashboardError || error instanceof EmailError || error instanceof LeadMagnetError) return reply.code(error.status).send({ error: error.message });
     app.log.error({ message: error instanceof Error ? error.message : String(error) }, "dashboard request failed");
     return reply.code(503).send({ error: "Something went wrong on our side. Please try again in a minute." });
   };
@@ -267,6 +269,26 @@ export function registerDashboardRoutes(server: FastifyInstance, app: AppContext
   server.put("/api/me/emails/:key", as("author", async (user, request, reply) => reply.send({ email: await saveEmail(app, user.email, emailKey(request), request.body) }), { premium: "emails" }));
   server.post("/api/me/emails/:key/reset", as("author", async (user, request, reply) => reply.send({ email: await resetEmail(app, user.email, emailKey(request)) }), { premium: "emails" }));
   server.post("/api/me/emails/:key/test", as("author", async (user, request, reply) => reply.send(await sendTestEmail(app, user.email, emailKey(request), request.body)), { premium: "emails" }));
+  // Free book (lead magnet) for fan-club signups (Momentum).
+  server.get("/api/me/lead-magnet", as("author", async (user, _request, reply) =>
+    reply.send({ ...(await getMyLeadMagnet(app, user.email)), stats: await leadMagnetStats(app, user.email) }), { premium: "lead-magnet" }));
+  server.put("/api/me/lead-magnet", as("author", async (user, request, reply) => reply.send(await saveMyLeadMagnet(app, user.email, request.body)), { premium: "lead-magnet" }));
+  const bookFileLimit = limiter(20, 60 * 60_000);
+  server.post(
+    "/api/me/lead-magnet/file",
+    as("author", async (user, request, reply) => {
+      if (!bookFileLimit(user.email)) return reply.code(429).send({ error: "Too many uploads. Try again in a little while." });
+      if (!request.isMultipart()) return reply.code(400).send({ error: "Send the file as a form upload." });
+      const file = await request.file({ limits: { fileSize: MAX_FILE_BYTES + 1, files: 1 } });
+      if (!file) return reply.code(400).send({ error: "No file received." });
+      return reply.send(await uploadMyLeadMagnetFile(app, user.email, { stream: file.file, fileName: file.filename }));
+    }, { premium: "lead-magnet" }),
+  );
+  server.get("/api/me/lead-magnet/stats", as("author", async (user, _request, reply) => reply.send(await leadMagnetStats(app, user.email)), { premium: "lead-magnet" }));
+  server.post(
+    "/api/me/fans/:contactId/free-book",
+    as("author", async (user, request, reply) => reply.send(await sendFreeBookToFan(app, user.email, String((request.params as Params)["contactId"] ?? ""))), { premium: "lead-magnet" }),
+  );
   server.delete(
     "/api/me/books/:id",
     as("author", async (user, request, reply) => {

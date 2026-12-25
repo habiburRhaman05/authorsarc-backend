@@ -226,3 +226,61 @@ export const authorEmails = pgTable(
   (table) => [primaryKey({ columns: [table.authorEmail, table.key] })],
 );
 export type AuthorEmail = typeof authorEmails.$inferSelect;
+
+/** The author's free book for fan-club signups (R09). One per author. The file lives in the private file store. */
+export const leadMagnets = pgTable("lead_magnets", {
+  authorEmail: text("author_email").primaryKey(),
+  title: text("title").notNull().default(""),
+  subtitle: text("subtitle").notNull().default(""),
+  message: text("message").notNull().default(""),
+  coverUrl: text("cover_url"),
+  /** Key in the file store (random name), with the original name and size for the dashboard. */
+  fileKey: text("file_key"),
+  fileName: text("file_name"),
+  fileSize: integer("file_size"),
+  fileType: text("file_type"),
+  /** Switched on by the author. Shown only while the author is on Momentum too. */
+  active: boolean("active").notNull().default(false),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+export type LeadMagnet = typeof leadMagnets.$inferSelect;
+
+/** One-time download codes for the lead magnet (R10). The code itself is stored only as a hash. */
+export const downloadCodes = pgTable(
+  "download_codes",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    authorEmail: text("author_email").notNull(),
+    locationId: text("location_id").notNull(),
+    contactId: text("contact_id"),
+    fanEmail: text("fan_email").notNull(),
+    /** Random link token (in the download URL). */
+    token: text("token").notNull().unique(),
+    codeHash: text("code_hash").notNull(),
+    /** new | used | expired | revoked */
+    status: text("status").notNull().default("new"),
+    attempts: integer("attempts").notNull().default(0),
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    /** After a correct code, the same browser may download until this time (retries). */
+    windowUntil: timestamp("window_until", { withTimezone: true }),
+  },
+  (table) => [index("download_codes_fan_idx").on(table.locationId, table.fanEmail), index("download_codes_author_idx").on(table.authorEmail, table.createdAt)],
+);
+export type DownloadCode = typeof downloadCodes.$inferSelect;
+
+/** Every unlocked download (a correct code), for the counts. */
+export const downloads = pgTable(
+  "downloads",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    codeId: bigint("code_id", { mode: "number" }).notNull(),
+    authorEmail: text("author_email").notNull(),
+    contactId: text("contact_id"),
+    ipHash: text("ip_hash"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("downloads_author_idx").on(table.authorEmail, table.createdAt)],
+);

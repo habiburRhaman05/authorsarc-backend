@@ -3,6 +3,7 @@ import { getAuthor, recordEvent, updateAuthor } from "../db/authors.ts";
 import type { Author } from "../db/schema.ts";
 import { tierOf, type Tier } from "./access.ts";
 import { EMAIL_SERIES_STEP } from "./emails.ts";
+import { LEAD_MAGNET_STEP } from "./leadMagnet.ts";
 
 /**
  * What a Momentum feature must do when an author drops to Foundation (pause) or comes back to Momentum (resume).
@@ -24,7 +25,7 @@ export interface TierStep {
   resume(app: AppContext, author: Author): Promise<string | void>;
 }
 
-export const TIER_STEPS: TierStep[] = [EMAIL_SERIES_STEP];
+export const TIER_STEPS: TierStep[] = [EMAIL_SERIES_STEP, LEAD_MAGNET_STEP];
 
 /** Saves a new plan level and, if it really changed, queues the pause / resume job. Every tier change goes through here. */
 export async function changeTier(app: AppContext, author: Author, to: Tier, info: Record<string, unknown> = {}): Promise<boolean> {

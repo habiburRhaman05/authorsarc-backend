@@ -24,6 +24,9 @@ export interface FakeGhl extends GhlPort {
   customValueNames: string[];
   /** What each custom value holds (written by update/create). */
   customValueData: Record<string, string>;
+  /** Tags a contact already has (by email) before an upsert: a returning fan. */
+  contactTags: Record<string, string[]>;
+  locationContacts: Record<string, { email: string; firstName: string; tags: string[] }>;
   fans: Fan[];
   locationsByEmail: Record<string, string[]>;
   conversations: Conversation[];
@@ -52,6 +55,8 @@ export function fakeGhl(): FakeGhl {
     locationPolls: 0,
     customValueNames: [...customValueLabels],
     customValueData: {},
+    contactTags: {},
+    locationContacts: {},
     fans: [],
     locationsByEmail: {},
     conversations: [],
@@ -107,7 +112,21 @@ export function fakeGhl(): FakeGhl {
     async addSiteLead(locationId, lead) {
       record("addSiteLead", locationId, lead);
       maybeFail("addSiteLead");
-      return `lead-${lead.email.split("@")[0]}`;
+      return { id: `lead-${lead.email.split("@")[0]}`, tagsBefore: fake.contactTags[lead.email] ?? [] };
+    },
+    async locationContactFields(locationId, defs) {
+      record("locationContactFields", locationId, defs.map((d) => d.key));
+      maybeFail("locationContactFields");
+      return Object.fromEntries(defs.map((d) => [d.key, `cf-${d.key}`]));
+    },
+    async getLocationContact(locationId, contactId) {
+      record("getLocationContact", locationId, contactId);
+      return fake.locationContacts[contactId];
+    },
+    async updateLocationContact(locationId, contactId, body) {
+      record("updateLocationContact", locationId, contactId, body);
+      maybeFail("updateLocationContact");
+      return true;
     },
     async addTags(contactId, tags) {
       record("addTags", contactId, tags);
