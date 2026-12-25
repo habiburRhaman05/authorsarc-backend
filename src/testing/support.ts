@@ -22,6 +22,8 @@ export interface FakeGhl extends GhlPort {
   locationPolls: number;
   /** Custom values the author's sub-account has (names). Default: the full template set. */
   customValueNames: string[];
+  /** What each custom value holds (written by update/create). */
+  customValueData: Record<string, string>;
   fans: Fan[];
   locationsByEmail: Record<string, string[]>;
   conversations: Conversation[];
@@ -49,6 +51,7 @@ export function fakeGhl(): FakeGhl {
     locationAfterPolls: 0,
     locationPolls: 0,
     customValueNames: [...customValueLabels],
+    customValueData: {},
     fans: [],
     locationsByEmail: {},
     conversations: [],
@@ -121,7 +124,7 @@ export function fakeGhl(): FakeGhl {
     async listCustomValues(locationId) {
       record("listCustomValues", locationId);
       maybeFail("listCustomValues");
-      return fake.customValueNames.map((name, index): CustomValue => ({ id: `cv${index}`, name, value: "" }));
+      return fake.customValueNames.map((name, index): CustomValue => ({ id: `cv${index}`, name, value: fake.customValueData[name] ?? "" }));
     },
     async listFans(locationId, options) {
       record("listFans", locationId, options);
@@ -157,11 +160,13 @@ export function fakeGhl(): FakeGhl {
     async updateCustomValue(locationId, id, name, value) {
       record("updateCustomValue", locationId, id, name, value);
       maybeFail("updateCustomValue");
+      fake.customValueData[name] = value;
     },
     async createCustomValue(locationId, name, value) {
       record("createCustomValue", locationId, name, value);
       maybeFail("createCustomValue");
       fake.customValueNames.push(name);
+      fake.customValueData[name] = value;
     },
     async setSiteActive(locationId, active) {
       record("setSiteActive", locationId, active);

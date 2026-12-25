@@ -12,6 +12,7 @@ import { addDays, todayIn } from "../lib/dates.ts";
 import { normEmail, verifyLinkToken } from "../lib/links.ts";
 import { clean } from "../lib/text.ts";
 import { currentPlanOf, forgetCurrentPlan } from "./plans.ts";
+import { changeTier } from "./tiers.ts";
 import {
   accountPage,
   cancelConfirmPage,
@@ -65,7 +66,10 @@ export async function cancelAuthor(app: AppContext, email: string): Promise<bool
     });
     if (author.contactId) await app.ghl.addTags(author.contactId, ["cancelled"], { flow: "cancel", email });
     await recordEvent(app.db, email, "cancelled");
-    if (author.locationId) await app.queue.enqueue(JOBS.siteActive, { email, active: false });
+    if (author.locationId) {
+      await app.queue.enqueue(JOBS.siteActive, { email, active: false });
+      await app.queue.enqueue(JOBS.emailSync, { email, rerender: false });
+    }
   }
   return true;
 }
@@ -138,10 +142,7 @@ export async function syncPlanState(app: AppContext, email: string): Promise<{ p
     const plan = await currentPlanOf(app, author);
     if (!plan) return {};
     if (plan.interval !== author.planInterval) await updateAuthor(app.db, email, { planInterval: plan.interval });
-    if (plan.tier !== author.planTier) {
-      await updateAuthor(app.db, email, { planTier: plan.tier });
-      await recordEvent(app.db, email, "tier_changed", { from: author.planTier ?? null, to: plan.tier, plan: plan.name });
-    }
+    await changeTier(app, author, plan.tier, { plan: plan.name });
     const status = plan.status.toLowerCase();
     const billing = author.billingStatus ?? "";
     if ((status === "canceled" || status === "cancelled") && billing !== "cancelled") {

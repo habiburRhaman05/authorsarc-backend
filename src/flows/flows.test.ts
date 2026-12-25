@@ -459,7 +459,8 @@ describe("Account, cancel and reactivate pages", { skip }, () => {
     assert.equal(author?.billingStatus, "cancelled");
     assert.equal(author?.cancelledAt, "2026-12-02");
     assert.deepEqual(t.ghl.tags(), ["cancelled"]);
-    assert.deepEqual(t.queued.at(-1), { name: JOBS.siteActive, data: { email: EMAIL, active: false } });
+    assert.deepEqual(t.queued.at(-2), { name: JOBS.siteActive, data: { email: EMAIL, active: false } });
+    assert.deepEqual(t.queued.at(-1), { name: JOBS.emailSync, data: { email: EMAIL, rerender: false } }, "and the email series gate goes off");
   });
 
   it("cancel: clicking confirm again does not tag or queue twice", async () => {

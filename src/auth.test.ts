@@ -121,7 +121,7 @@ describe("logins, author dashboard and owner panel", { skip }, () => {
     assert.equal(same.statusCode, 200, "an unchanged SEO text next to a normal text is fine");
     assert.ok((same.json() as any).written.includes("Book Subtitle"));
     await updateAuthor(t.app.db, "ann@example.com", { planTier: "momentum" });
-    const ok = await put({ "Meta Title": "Ann Author | First Book" });
+    const ok = await put({ "Meta Title": "Ann Author | First Book, Momentum" });
     assert.equal(ok.statusCode, 200);
     assert.deepEqual((ok.json() as any).written, ["Meta Title"]);
   });

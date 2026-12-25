@@ -105,7 +105,7 @@ export interface GhlPort {
   listMessages(locationId: string, conversationId: string, ctx: GhlContext): Promise<ConversationMessage[]>;
   /** Sets a conversation's unread count to 0 (the author opened it in the dashboard). */
   markConversationRead(locationId: string, conversationId: string, ctx: GhlContext): Promise<void>;
-  sendMessage(locationId: string, message: { contactId: string; type: "Email" | "SMS"; text: string; subject: string }, ctx: GhlContext): Promise<void>;
+  sendMessage(locationId: string, message: { contactId: string; type: "Email" | "SMS"; text: string; subject: string; html?: string }, ctx: GhlContext): Promise<void>;
   updateCustomValue(locationId: string, id: string, name: string, value: string, ctx: GhlContext): Promise<void>;
   createCustomValue(locationId: string, name: string, value: string, ctx: GhlContext): Promise<void>;
   setSiteActive(locationId: string, active: boolean, ctx: GhlContext): Promise<"updated" | "created" | "no-access">;
@@ -412,8 +412,8 @@ export class GhlApi implements GhlPort {
     });
   }
 
-  async sendMessage(locationId: string, message: { contactId: string; type: "Email" | "SMS"; text: string; subject: string }, ctx: GhlContext): Promise<void> {
-    const html = message.text.replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch] ?? ch).replace(/\n/g, "<br>");
+  async sendMessage(locationId: string, message: { contactId: string; type: "Email" | "SMS"; text: string; subject: string; html?: string }, ctx: GhlContext): Promise<void> {
+    const html = message.html ?? message.text.replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch] ?? ch).replace(/\n/g, "<br>");
     await this.#client.request({
       method: "POST",
       path: "/conversations/messages",

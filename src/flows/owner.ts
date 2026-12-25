@@ -6,6 +6,7 @@ import { authorEvents, authors, books, ghlCalls, sessions, users } from "../db/s
 import { todayIn } from "../lib/dates.ts";
 import { accessOf, tierOf } from "./access.ts";
 import { cancelAuthor, syncPlanState } from "./lifecycle.ts";
+import { changeTier } from "./tiers.ts";
 import { onboardingFromRecord } from "./onboarding.ts";
 import { syncBookValues } from "./siteEditor.ts";
 import { normEmail } from "../lib/links.ts";
@@ -167,8 +168,11 @@ export async function setAccess(app: AppContext, emailRaw: string, options: { in
     patch.planTier = options.tier;
   }
   if (Object.keys(patch).length === 0) throw new DashboardError(400, "Nothing to change.");
-  await updateAuthor(app.db, email, patch);
+  const { planTier, ...rest } = patch;
+  if (Object.keys(rest).length > 0) await updateAuthor(app.db, email, rest);
   await recordEvent(app.db, email, "admin_access_changed", { by: options.by, ...patch });
+  // A hand-set level goes through changeTier like a GHL one, so Momentum features pause / resume the same way.
+  if (planTier === "foundation" || planTier === "momentum") await changeTier(app, { ...author, ...rest }, planTier, { by: options.by, via: "owner" });
   // Handed back to GHL: take over whatever GHL says now (plan period, active / cancelled).
   if (patch.adminManaged === false) await syncPlanState(app, email);
   const fresh = (await getAuthor(app.db, email)) ?? author;

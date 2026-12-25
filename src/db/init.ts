@@ -84,6 +84,15 @@ const STATEMENTS = [
   `alter table authors add column if not exists custom_domain text`,
   `alter table authors add column if not exists plan_interval text`,
   `alter table authors add column if not exists plan_tier text`,
+  `alter table authors add column if not exists series_enabled boolean not null default true`,
+  `create table if not exists author_emails (
+    author_email text not null,
+    key text not null,
+    subject text not null,
+    body text not null,
+    updated_at timestamptz not null default now(),
+    primary key (author_email, key)
+  )`,
   `alter table authors add column if not exists domain_status text`,
   `alter table authors add column if not exists admin_managed boolean not null default false`,
   `alter table authors add column if not exists tiktok text`,

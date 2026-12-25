@@ -1,5 +1,5 @@
 import { promises as dns } from "node:dns";
-import type { AppContext } from "../context.ts";
+import { JOBS, type AppContext } from "../context.ts";
 import { recordEvent, updateAuthor } from "../db/authors.ts";
 import type { Author } from "../db/schema.ts";
 
@@ -47,6 +47,8 @@ export async function refreshDomainStatus(app: AppContext, author: Author): Prom
     if (next !== status) {
       await updateAuthor(app.db, author.email, { domainStatus: next });
       await recordEvent(app.db, author.email, "domain_status", { domain, from: status, to: next });
+      // The series emails link to the site: use the custom domain once it works.
+      if (next === "connected") await app.queue.enqueue(JOBS.emailSync, { email: author.email, rerender: true });
     }
     return next;
   } catch (error) {

@@ -26,6 +26,7 @@ import { getAuthor } from "../db/authors.ts";
 import { accessOf, PREMIUM_FEATURES, PREMIUM_MESSAGE, READY_FEATURES, tierOf, type Access, type PremiumFeature, type Tier } from "../flows/access.ts";
 import { todayIn } from "../lib/dates.ts";
 import { listInbox, markConversationRead, readConversation, replyToConversation } from "../flows/inbox.ts";
+import { EmailError, listEmails, resetEmail, saveEmail, sendTestEmail, setSeriesEnabled } from "../flows/emails.ts";
 
 type Params = Record<string, unknown>;
 
@@ -56,7 +57,7 @@ export function registerDashboardRoutes(server: FastifyInstance, app: AppContext
 
   const fail = (reply: FastifyReply, error: unknown) => {
     if (error instanceof PremiumError) return reply.code(402).send({ error: error.message, code: "premium_required", feature: error.feature });
-    if (error instanceof AuthError || error instanceof DashboardError) return reply.code(error.status).send({ error: error.message });
+    if (error instanceof AuthError || error instanceof DashboardError || error instanceof EmailError) return reply.code(error.status).send({ error: error.message });
     app.log.error({ message: error instanceof Error ? error.message : String(error) }, "dashboard request failed");
     return reply.code(503).send({ error: "Something went wrong on our side. Please try again in a minute." });
   };
@@ -259,6 +260,13 @@ export function registerDashboardRoutes(server: FastifyInstance, app: AppContext
       return reply.send({ ok: true });
     }, { premium: "reviews" }),
   );
+  // Fan-club email series (Momentum): texts live in GHL custom values, sent by the "AA Fan Series" workflow.
+  const emailKey = (request: FastifyRequest) => String((request.params as Params)["key"] ?? "");
+  server.get("/api/me/emails", as("author", async (user, _request, reply) => reply.send(await listEmails(app, user.email)), { premium: "emails" }));
+  server.put("/api/me/emails/settings", as("author", async (user, request, reply) => reply.send(await setSeriesEnabled(app, user.email, request.body)), { premium: "emails" }));
+  server.put("/api/me/emails/:key", as("author", async (user, request, reply) => reply.send({ email: await saveEmail(app, user.email, emailKey(request), request.body) }), { premium: "emails" }));
+  server.post("/api/me/emails/:key/reset", as("author", async (user, request, reply) => reply.send({ email: await resetEmail(app, user.email, emailKey(request)) }), { premium: "emails" }));
+  server.post("/api/me/emails/:key/test", as("author", async (user, request, reply) => reply.send(await sendTestEmail(app, user.email, emailKey(request), request.body)), { premium: "emails" }));
   server.delete(
     "/api/me/books/:id",
     as("author", async (user, request, reply) => {

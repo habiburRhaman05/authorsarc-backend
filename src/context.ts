@@ -19,6 +19,10 @@ export const JOBS = {
   cover3d: "cover-3d",
   expireTrials: "expire-trials",
   cleanupUnpaid: "cleanup-unpaid",
+  /** The author's plan level changed (Foundation <-> Momentum): pause or resume Momentum features. */
+  tierChanged: "tier-changed",
+  /** Fan-club email series values in GHL: on/off gate, and the texts re-filled with new author fields. */
+  emailSync: "email-sync",
 } as const;
 
 export type JobName = (typeof JOBS)[keyof typeof JOBS];

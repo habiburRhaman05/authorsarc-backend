@@ -55,6 +55,8 @@ export const authors = pgTable(
     domainStatus: text("domain_status"),
     /** Set by the owner: access is managed by hand, so GHL plan messages never lock this author. */
     adminManaged: boolean("admin_managed").notNull().default(false),
+    /** The author's fan-club email series (R05) is switched on. Sends only while Momentum too. */
+    seriesEnabled: boolean("series_enabled").notNull().default(true),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -208,3 +210,19 @@ export const reviews = pgTable(
   (table) => [index("reviews_author_idx").on(table.authorEmail, table.sortOrder)],
 );
 export type Review = typeof reviews.$inferSelect;
+
+/** The author's own text for each email of the fan-club series (R05). The GHL custom values hold the rendered copy. */
+export const authorEmails = pgTable(
+  "author_emails",
+  {
+    authorEmail: text("author_email").notNull(),
+    /** "01" … "11" */
+    key: text("key").notNull(),
+    /** As the author wrote them, with fields like {first_name} or {book_title} still in place. */
+    subject: text("subject").notNull(),
+    body: text("body").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.authorEmail, table.key] })],
+);
+export type AuthorEmail = typeof authorEmails.$inferSelect;

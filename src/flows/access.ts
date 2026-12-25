@@ -35,7 +35,7 @@ export type Tier = "foundation" | "momentum";
 /** The premium dashboard areas. Each one is refused by the server (402) for a Foundation author. */
 export const PREMIUM_FEATURES = ["reviews", "seo", "inbox", "emails", "lead-magnet", "products", "orders", "payments", "analytics"] as const;
 /** Momentum areas whose screens already work. The others show "being prepared" to a Momentum author. */
-export const READY_FEATURES: ReadonlySet<string> = new Set(["reviews", "seo", "inbox"]);
+export const READY_FEATURES: ReadonlySet<string> = new Set(["reviews", "seo", "inbox", "emails"]);
 /** Site texts that belong to "SEO & sharing" (a Momentum area). Foundation authors can't change them. */
 export const SEO_LABELS: ReadonlySet<string> = new Set(["Meta Title", "Meta Description", "Og Title", "Og Description", "Og Image Url", "Site Favicon Url"]);
 export type PremiumFeature = (typeof PREMIUM_FEATURES)[number];

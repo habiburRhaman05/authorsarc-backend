@@ -5,6 +5,8 @@ import { issueSetupToken } from "./auth/auth.ts";
 import { getAuthor, replaceAuthor, updateAuthor } from "./db/authors.ts";
 import { PREMIUM_FEATURES, tierOf } from "./flows/access.ts";
 import { forgetCurrentPlan, planName, planStyle, planTier, resetPlanCache } from "./flows/plans.ts";
+import { applyTierChange, type TierStep } from "./flows/tiers.ts";
+import { JOBS } from "./context.ts";
 import { createTestApp, hasDatabase, type TestApp } from "./testing/support.ts";
 
 const skip = hasDatabase ? false : "DATABASE_URL is not set";
@@ -79,7 +81,7 @@ describe("Foundation / Momentum: plan list and the premium lock", { skip }, () =
   before(async () => {
     t = await createTestApp({ config: { ADMIN_KEY: ADMIN, MOMENTUM_PUBLIC: "on" } });
     server = await buildApp(t.app);
-    await replaceAuthor(t.app.db, EMAIL, { name: "Tia Tier", locationId: "loc-tier", contactId: "c-tier", status: "content_ready", billingStatus: "active", template: "modern" });
+    await replaceAuthor(t.app.db, EMAIL, { name: "Tia Tier", locationId: "locTier123", contactId: "c-tier", status: "content_ready", billingStatus: "active", template: "modern" });
     token = await login(EMAIL, "author");
     ownerAuth = auth(await login("boss@example.com", "owner"));
   });
@@ -150,9 +152,10 @@ describe("Foundation / Momentum: plan list and the premium lock", { skip }, () =
     const overview = (await server.inject({ method: "GET", url: "/api/me/overview", headers: auth(token) })).json() as any;
     assert.equal(overview.tier, "momentum", "the dashboard load reads the live plan");
     assert.equal(overview.plan.tier, "momentum");
-    const ok = await premium("emails");
+    const ok = await premium("lead-magnet");
     assert.equal(ok.statusCode, 200);
-    assert.deepEqual(ok.json(), { feature: "emails", unlocked: true, ready: false });
+    assert.deepEqual(ok.json(), { feature: "lead-magnet", unlocked: true, ready: false });
+    assert.deepEqual((await premium("emails")).json(), { feature: "emails", unlocked: true, ready: true });
 
     onPlan("6aaaaaaaa1-y");
     const refreshed = await server.inject({ method: "POST", url: "/api/me/plan/refresh", headers: auth(token) });
@@ -201,6 +204,44 @@ describe("Foundation / Momentum: plan list and the premium lock", { skip }, () =
     const back = await server.inject({ method: "POST", url, headers: { ...ownerAuth, ...json }, payload: { adminManaged: false } });
     assert.equal((back.json() as any).tier, "foundation", "handed back to GHL: GHL's plan decides again");
     assert.equal((await premium("products")).statusCode, 402);
+  });
+
+  it("a plan level change queues the pause / resume job; the job runs the steps, skips stale changes, retries failures", async () => {
+    await updateAuthor(t.app.db, EMAIL, { planTier: "momentum", adminManaged: false });
+    t.queued.length = 0;
+    onPlan("6aaaaaaaa1-m");
+    forgetCurrentPlan();
+    await server.inject({ method: "GET", url: "/api/me/overview", headers: auth(token) });
+    const jobs = t.queued.filter((j) => j.name === JOBS.tierChanged);
+    assert.deepEqual(jobs.map((j) => j.data), [{ email: EMAIL, from: "momentum", to: "foundation" }]);
+
+    const calls: string[] = [];
+    const steps: TierStep[] = [
+      { feature: "series", pause: async () => { calls.push("pause series"); return "2 sends paused"; }, resume: async () => { calls.push("resume series"); } },
+      { feature: "shop", pause: async () => { calls.push("pause shop"); }, resume: async () => { calls.push("resume shop"); } },
+    ];
+    assert.deepEqual(await applyTierChange(t.app, EMAIL, "foundation", steps), { ran: ["series", "shop"] });
+    assert.deepEqual(calls, ["pause series", "pause shop"]);
+    assert.deepEqual(await applyTierChange(t.app, EMAIL, "momentum", steps), { ran: [], skipped: "plan changed again" }, "the author is on Foundation now");
+
+    const broken: TierStep[] = [{ feature: "series", pause: async () => { throw new Error("GHL down"); }, resume: async () => undefined }];
+    await assert.rejects(applyTierChange(t.app, EMAIL, "foundation", broken), /series/);
+
+    // Same level again: no new job.
+    t.queued.length = 0;
+    forgetCurrentPlan();
+    await server.inject({ method: "GET", url: "/api/me/overview", headers: auth(token) });
+    assert.equal(t.queued.filter((j) => j.name === JOBS.tierChanged).length, 0);
+  });
+
+  it("the site status tells the website whether to show its Reviews links", async () => {
+    const status = async () => (await server.inject({ method: "GET", url: "/api/public/site-status/locTier123" })).json() as any;
+    await updateAuthor(t.app.db, EMAIL, { planTier: "foundation" });
+    assert.equal((await status()).reviews, false);
+    await updateAuthor(t.app.db, EMAIL, { planTier: "momentum" });
+    assert.equal((await status()).reviews, true);
+    const unknown = (await server.inject({ method: "GET", url: "/api/public/site-status/unknownSite123" })).json() as any;
+    assert.equal(unknown.reviews, true, "our template and showcase sites show everything");
   });
 
   it("Refresh is rate limited", async () => {

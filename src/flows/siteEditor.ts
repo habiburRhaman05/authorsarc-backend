@@ -10,6 +10,8 @@ import { buildStatus } from "./signup.ts";
 import { amazonCover } from "../services/books.ts";
 import { currentPlanOf, forgetCurrentPlan, type CurrentPlan } from "./plans.ts";
 import { refreshDomainStatus } from "./domainCheck.ts";
+import { changeTier } from "./tiers.ts";
+import { EMAIL_FIELD_LABELS, queueEmailRefresh } from "./emails.ts";
 import { accessOf, PREMIUM_FEATURES, PREMIUM_MESSAGE, SEO_LABELS, tierOf } from "./access.ts";
 import { todayIn } from "../lib/dates.ts";
 import { socialUrl } from "../lib/links.ts";
@@ -159,6 +161,8 @@ export async function saveSiteValues(app: AppContext, email: string, values: Rec
     result.written.push(label);
   }
   await recordEvent(app.db, email, "site_edited", { ...result, locationId });
+  // The series emails carry the author name, book title and buy link: refill them.
+  if (result.written.some((label) => EMAIL_FIELD_LABELS.has(label)) && tierOf(author) === "momentum") await queueEmailRefresh(app, email);
   return result;
 }
 
@@ -195,12 +199,8 @@ export async function planOf(app: AppContext, author: Author): Promise<CurrentPl
   try {
     const plan = await currentPlanOf(app, author);
     if (plan && plan.interval !== author.planInterval) await updateAuthor(app.db, author.email, { planInterval: plan.interval });
-    if (plan && plan.tier !== author.planTier) {
-      // An upgrade or downgrade in GHL shows up here within the 2-minute plan memo, even if the webhook was missed.
-      await updateAuthor(app.db, author.email, { planTier: plan.tier });
-      await recordEvent(app.db, author.email, "tier_changed", { from: author.planTier ?? null, to: plan.tier, plan: plan.name, via: "dashboard" });
-      author.planTier = plan.tier;
-    }
+    // An upgrade or downgrade in GHL shows up here within the 2-minute plan memo, even if the webhook was missed.
+    if (plan) await changeTier(app, author, plan.tier, { plan: plan.name, via: "dashboard" });
     return plan;
   } catch (error) {
     app.log.warn({ email: author.email, message: String(error) }, "plan lookup failed");

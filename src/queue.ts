@@ -6,6 +6,8 @@ import { applySiteActive, cleanupUnpaid, expireTrials } from "./flows/lifecycle.
 import { makeCover3d } from "./flows/cover3d.ts";
 import { writeAuthorValues } from "./flows/installValues.ts";
 import { writePageLinks } from "./flows/pageLinks.ts";
+import { runEmailSync } from "./flows/emails.ts";
+import { applyTierChange } from "./flows/tiers.ts";
 import { getAuthor } from "./db/authors.ts";
 import type { OnboardingInput } from "./flows/onboarding.ts";
 
@@ -18,6 +20,8 @@ const JOB_OPTIONS = {
   [JOBS.cover3d]: { retryLimit: 2, retryDelay: 30, retryBackoff: true, expireInSeconds: 900 },
   [JOBS.expireTrials]: { retryLimit: 2, retryDelay: 60, expireInSeconds: 900 },
   [JOBS.cleanupUnpaid]: { retryLimit: 2, retryDelay: 60, expireInSeconds: 900 },
+  [JOBS.tierChanged]: { retryLimit: 5, retryDelay: 60, retryBackoff: true, expireInSeconds: 900 },
+  [JOBS.emailSync]: { retryLimit: 5, retryDelay: 60, retryBackoff: true, expireInSeconds: 900 },
 } as const satisfies Record<JobName, object>;
 
 export function createBoss(databaseUrl: string): PgBoss {
@@ -54,6 +58,12 @@ export async function registerWorkers(boss: PgBoss, app: AppContext): Promise<vo
     }
   });
 
+  await boss.work<{ email: string; to: "foundation" | "momentum" }>(JOBS.tierChanged, async (jobs) => {
+    for (const job of jobs) await applyTierChange(app, job.data.email, job.data.to);
+  });
+  await boss.work<{ email: string; rerender?: boolean }>(JOBS.emailSync, async (jobs) => {
+    for (const job of jobs) await runEmailSync(app, job.data.email, job.data.rerender === true);
+  });
   await boss.work<{ email: string; active: boolean }>(JOBS.siteActive, async (jobs) => {
     for (const job of jobs) await applySiteActive(app, job.data.email, job.data.active);
   });
