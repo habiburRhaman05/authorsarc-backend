@@ -1,10 +1,10 @@
-import type { GhlOAuth } from "./ghl/oauth.ts";
 import type { Config } from "./config.ts";
 import type { Db } from "./db/client.ts";
-import type { GhlPort } from "./ghl/api.ts";
-import type { AiService } from "./services/ai.ts";
-import type { BookService } from "./services/books.ts";
-import type { FeedService } from "./services/feed.ts";
+import type { AiService } from "./integrations/ai.ts";
+import type { BookService } from "./integrations/book-lookup.ts";
+import type { FeedService } from "./integrations/feed.ts";
+import type { GhlPort } from "./integrations/ghl/api.ts";
+import type { GhlOAuth } from "./integrations/ghl/oauth.ts";
 
 export interface Logger {
   info(object: Record<string, unknown> | string, message?: string): void;

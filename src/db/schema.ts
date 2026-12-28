@@ -132,12 +132,15 @@ export const ghlOauth = pgTable("ghl_oauth", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-/** Dashboard logins. role = "owner" (admin panel) or "author" (their own site only). */
+/** Dashboard logins. role = a staff role (see auth/roles.ts) or "author" (their own site only). */
 export const users = pgTable("users", {
   id: bigserial("id", { mode: "number" }).primaryKey(),
   email: text("email").notNull().unique(),
   role: text("role").notNull().default("author"),
   name: text("name"),
+  phone: text("phone"),
+  jobTitle: text("job_title"),
+  photoUrl: text("photo_url"),
   /** scrypt hash ("scrypt$salt$hash"); null until the author sets a password. */
   passwordHash: text("password_hash"),
   /** sha256 of the one-time setup / reset token (sign-up or owner-issued reset). */
@@ -284,3 +287,84 @@ export const downloads = pgTable(
   },
   (table) => [index("downloads_author_idx").on(table.authorEmail, table.createdAt)],
 );
+
+/** Texts and settings of the AuthorsARC website. Only what differs from the texts built into the website is stored. */
+export const siteContent = pgTable("site_content", {
+  /** home | seo | settings (see modules/content) */
+  key: text("key").primaryKey(),
+  /** Saved but not live yet. null = nothing waiting. */
+  draft: jsonb("draft").$type<Record<string, unknown>>(),
+  published: jsonb("published").$type<Record<string, unknown>>(),
+  /** Goes up on every change, so two people cannot overwrite each other without noticing. */
+  revision: integer("revision").notNull().default(0),
+  updatedBy: text("updated_by"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  publishedBy: text("published_by"),
+  publishedAt: timestamp("published_at", { withTimezone: true }),
+});
+export type SiteContent = typeof siteContent.$inferSelect;
+
+/** Everything that was ever live, newest kept (see KEEP_VERSIONS), so an earlier version can be brought back. */
+export const siteContentVersions = pgTable(
+  "site_content_versions",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    key: text("key").notNull(),
+    data: jsonb("data").$type<Record<string, unknown>>().notNull(),
+    publishedBy: text("published_by").notNull(),
+    publishedAt: timestamp("published_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("site_content_versions_key_idx").on(table.key, table.id)],
+);
+
+/** Pages the team made themselves. Their texts are in site_content under the same id. */
+export const sitePages = pgTable("site_pages", {
+  /** page-xxxxxxxx */
+  id: text("id").primaryKey(),
+  createdBy: text("created_by").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  /** In the trash since then; gone for good after 30 days. */
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  deletedBy: text("deleted_by"),
+});
+export type SitePage = typeof sitePages.$inferSelect;
+
+/** What the team did in the admin area (see modules/activity). */
+export const staffActivity = pgTable(
+  "staff_activity",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    email: text("email").notNull(),
+    /** website | plans | authors | team */
+    area: text("area").notNull(),
+    action: text("action").notNull(),
+    /** What it was done to: a page key, a file name, an email… */
+    target: text("target").notNull().default(""),
+  },
+  (table) => [index("staff_activity_at_idx").on(table.at)],
+);
+export type StaffActivity = typeof staffActivity.$inferSelect;
+
+/** Pictures and videos for the AuthorsARC website. The files are in AuthorsARC's GHL media storage; this is our list of them. */
+export const media = pgTable(
+  "media",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    url: text("url").notNull(),
+    /** image | video */
+    kind: text("kind").notNull(),
+    name: text("name").notNull(),
+    /** What the picture shows, offered wherever the picture is chosen. */
+    alt: text("alt").notNull().default(""),
+    size: integer("size").notNull(),
+    width: integer("width"),
+    height: integer("height"),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    /** Removed from the library. The file stays in GHL: nothing is ever deleted there. */
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  },
+  (table) => [index("media_created_idx").on(table.createdAt)],
+);
+export type Media = typeof media.$inferSelect;

@@ -154,6 +154,49 @@ const STATEMENTS = [
     updated_at timestamptz not null default now()
   )`,
   `create index if not exists reviews_author_idx on reviews (author_email, sort_order)`,
+  `create table if not exists site_content (
+    key text primary key,
+    draft jsonb,
+    published jsonb,
+    revision integer not null default 0,
+    updated_by text, updated_at timestamptz not null default now(),
+    published_by text, published_at timestamptz
+  )`,
+  `create table if not exists site_content_versions (
+    id bigserial primary key,
+    key text not null,
+    data jsonb not null,
+    published_by text not null,
+    published_at timestamptz not null default now()
+  )`,
+  `create index if not exists site_content_versions_key_idx on site_content_versions (key, id)`,
+  `create table if not exists site_pages (
+    id text primary key,
+    created_by text not null, created_at timestamptz not null default now(),
+    deleted_at timestamptz, deleted_by text
+  )`,
+  `create table if not exists staff_activity (
+    id bigserial primary key,
+    at timestamptz not null default now(),
+    email text not null, area text not null, action text not null, target text not null default ''
+  )`,
+  `create index if not exists staff_activity_at_idx on staff_activity (at)`,
+  `create table if not exists media (
+    id bigserial primary key,
+    url text not null,
+    kind text not null,
+    name text not null,
+    alt text not null default '',
+    size integer not null,
+    width integer, height integer,
+    created_by text not null,
+    created_at timestamptz not null default now(),
+    deleted_at timestamptz
+  )`,
+  `create index if not exists media_created_idx on media (created_at)`,
+  `alter table users add column if not exists phone text`,
+  `alter table users add column if not exists job_title text`,
+  `alter table users add column if not exists photo_url text`,
 ];
 
 export async function initDatabase(pool: Pool): Promise<void> {

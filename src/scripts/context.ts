@@ -1,8 +1,8 @@
 import { loadConfig } from "../config.ts";
 import { createDb, schema } from "../db/client.ts";
-import { GhlApi } from "../ghl/api.ts";
-import { GhlClient } from "../ghl/client.ts";
-import { GhlOAuth, pgTokenStore } from "../ghl/oauth.ts";
+import { GhlApi } from "../integrations/ghl/api.ts";
+import { GhlClient } from "../integrations/ghl/client.ts";
+import { GhlOAuth, pgTokenStore } from "../integrations/ghl/oauth.ts";
 
 /** Config, database and guarded GHL access for one-off scripts. */
 export function scriptContext() {

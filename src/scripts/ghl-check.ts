@@ -1,8 +1,8 @@
 // READ-ONLY check of the agency PIT (GET requests only). Usage: npm run ghl:check
 import { isNotNull } from "drizzle-orm";
 import { authors } from "../db/schema.ts";
-import { linkToken } from "../lib/links.ts";
 import { scriptContext, sleep } from "./context.ts";
+import { linkToken } from "../shared/links.ts";
 
 const { config, pool, db, client, ghl, oauth } = scriptContext();
 const ctx = { flow: "ghl-check" };

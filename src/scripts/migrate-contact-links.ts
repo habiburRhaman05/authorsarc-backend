@@ -3,8 +3,8 @@
 // --apply writes to GHL and needs GHL_WRITES=live (or test + GHL_TEST_EMAILS).
 import { isNotNull } from "drizzle-orm";
 import { authors } from "../db/schema.ts";
-import { accountUrl } from "../lib/links.ts";
 import { scriptContext, sleep } from "./context.ts";
+import { accountUrl } from "../shared/links.ts";
 
 const apply = process.argv.includes("--apply");
 const { config, pool, db, ghl } = scriptContext();

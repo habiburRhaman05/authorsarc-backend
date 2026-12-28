@@ -4,11 +4,11 @@ import { directDatabaseUrl, loadConfig, type Config } from "../config.ts";
 import type { AppContext, JobName, Timing } from "../context.ts";
 import { createDb } from "../db/client.ts";
 import { initDatabase } from "../db/init.ts";
-import type { Conversation, ConversationMessage, CustomValue, Fan, GhlPort, RawPlan } from "../ghl/api.ts";
+import type { AiService } from "../integrations/ai.ts";
+import type { BookFacts, BookService } from "../integrations/book-lookup.ts";
+import type { FeedService } from "../integrations/feed.ts";
+import type { Conversation, ConversationMessage, CustomValue, Fan, GhlPort, RawPlan } from "../integrations/ghl/api.ts";
 import { customValueLabels } from "./labels.ts";
-import type { AiService } from "../services/ai.ts";
-import type { BookFacts, BookService } from "../services/books.ts";
-import type { FeedService } from "../services/feed.ts";
 
 export interface Call {
   op: string;

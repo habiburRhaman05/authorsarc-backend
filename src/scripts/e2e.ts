@@ -5,18 +5,18 @@
 // Note: GHL tags can not be removed (DELETE is blocked), so the tags added during the test stay on the contact.
 import { eq } from "drizzle-orm";
 import { DEFAULT_TIMING, type AppContext, type JobName } from "../context.ts";
-import { getAuthor, replaceAuthor, updateAuthor } from "../db/authors.ts";
 import { authors } from "../db/schema.ts";
-import { makeCover3d } from "../flows/cover3d.ts";
-import { writeAuthorValues } from "../flows/installValues.ts";
-import { applySiteActive, cancelView, handleInvoicePaid, reactivateView } from "../flows/lifecycle.ts";
-import { onboardingFromRecord } from "../flows/onboarding.ts";
-import { runTrialBuild } from "../flows/trialBuild.ts";
-import { linkToken } from "../lib/links.ts";
+import { createAiService } from "../integrations/ai.ts";
+import { createBookService } from "../integrations/book-lookup.ts";
 import { createLogger } from "../logger.ts";
-import { createAiService } from "../services/ai.ts";
-import { createBookService } from "../services/books.ts";
+import { getAuthor, replaceAuthor, updateAuthor } from "../modules/authors/authors.repository.ts";
+import { applySiteActive, cancelView, handleInvoicePaid, reactivateView } from "../modules/billing/lifecycle.service.ts";
+import { makeCover3d } from "../modules/onboarding/cover-3d.service.ts";
+import { onboardingFromRecord } from "../modules/onboarding/onboarding.input.ts";
+import { runTrialBuild } from "../modules/onboarding/trial-build.service.ts";
+import { writeAuthorValues } from "../modules/site/site-values.service.ts";
 import { scriptContext } from "./context.ts";
+import { linkToken } from "../shared/links.ts";
 
 const email = process.argv.find((arg) => arg.startsWith("--email="))?.slice(8).trim().toLowerCase() ?? "";
 const withBuild = process.argv.includes("--build");

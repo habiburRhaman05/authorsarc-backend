@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import { eq } from "drizzle-orm";
 import { createDb } from "../db/client.ts";
 import { initDatabase } from "../db/init.ts";
-import { replaceAuthor } from "../db/authors.ts";
 import { authors, type AuthorValues } from "../db/schema.ts";
+import { replaceAuthor } from "../modules/authors/authors.repository.ts";
 
 const FILE = "make-export/datastore-170826-authors.json";
 const url = process.env["DATABASE_URL"];

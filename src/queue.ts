@@ -1,15 +1,16 @@
 import { PgBoss } from "pg-boss";
 import { directDatabaseUrl } from "./config.ts";
 import { JOBS, type AppContext, type JobName, type JobQueue } from "./context.ts";
-import { runTrialBuild, markBuildFailed } from "./flows/trialBuild.ts";
-import { applySiteActive, cleanupUnpaid, expireTrials } from "./flows/lifecycle.ts";
-import { makeCover3d } from "./flows/cover3d.ts";
-import { writeAuthorValues } from "./flows/installValues.ts";
-import { writePageLinks } from "./flows/pageLinks.ts";
-import { runEmailSync } from "./flows/emails.ts";
-import { applyTierChange } from "./flows/tiers.ts";
-import { getAuthor } from "./db/authors.ts";
-import type { OnboardingInput } from "./flows/onboarding.ts";
+import { getAuthor } from "./modules/authors/authors.repository.ts";
+import { applySiteActive, cleanupUnpaid, expireTrials } from "./modules/billing/lifecycle.service.ts";
+import { runEmailSync } from "./modules/emails/emails.service.ts";
+import { emptyTrash } from "./modules/content/pages.service.ts";
+import { makeCover3d } from "./modules/onboarding/cover-3d.service.ts";
+import type { OnboardingInput } from "./modules/onboarding/onboarding.input.ts";
+import { runTrialBuild, markBuildFailed } from "./modules/onboarding/trial-build.service.ts";
+import { applyTierChange } from "./modules/plans/tiers.service.ts";
+import { writePageLinks } from "./modules/site/page-links.service.ts";
+import { writeAuthorValues } from "./modules/site/site-values.service.ts";
 
 const RETRY_LIMIT = 3;
 
@@ -89,6 +90,7 @@ export async function registerWorkers(boss: PgBoss, app: AppContext): Promise<vo
   await boss.work(JOBS.cleanupUnpaid, async () => {
     const result = await cleanupUnpaid(app);
     app.log.info({ tagged: result.tagged.length }, "90-day cleanup run finished");
+    await emptyTrash(app);
   });
 
   // Same times Make used (09:00 and 09:30 New York).

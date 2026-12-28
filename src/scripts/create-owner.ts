@@ -1,9 +1,9 @@
 // Creates (or re-invites) an owner login for the admin panel and prints a one-time link (valid 1 day)
 // to choose the password. Usage: npm run owner:create -- owner@example.com "Owner Name"
-import { findUser, issueSetupToken } from "../auth/auth.ts";
 import { createDb } from "../db/client.ts";
 import { initDatabase } from "../db/init.ts";
-import { normEmail } from "../lib/links.ts";
+import { findUser, issueSetupToken } from "../modules/auth/auth.service.ts";
+import { normEmail } from "../shared/links.ts";
 
 const url = process.env["DATABASE_URL"];
 if (!url) throw new Error("DATABASE_URL is not set");
