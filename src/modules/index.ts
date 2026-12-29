@@ -17,6 +17,7 @@ import { mediaRoutes } from "./media/media.routes.ts";
 import { onboardingRoutes } from "./onboarding/onboarding.routes.ts";
 import { myPlanRoutes, adminPlansRoutes, publicPlansRoutes } from "./plans/plans.routes.ts";
 import { profileRoutes } from "./profile/profile.routes.ts";
+import { resourcesRoutes } from "./resources/resources.routes.ts";
 import { myReviewsRoutes, publicReviewsRoutes } from "./reviews/reviews.routes.ts";
 import { mySiteRoutes, publicSiteRoutes } from "./site/site.routes.ts";
 import { teamRoutes } from "./team/team.routes.ts";
@@ -39,6 +40,7 @@ export async function registerModules(server: FastifyInstance, app: AppContext):
   // The AuthorsARC website and the authors' own websites (no login).
   await group("/api", publicPlansRoutes, onboardingRoutes, contactRoutes);
   await group("/api/public", publicSiteRoutes, publicBooksRoutes, publicReviewsRoutes, publicLeadMagnetRoutes, publicContentRoutes);
+  await group("/api/resources", resourcesRoutes);
   await group("/embed", booksEmbedRoutes);
   await group("/d", downloadRoutes);
   await group("/", billingPageRoutes);

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { buildApp } from "../app.ts";
@@ -318,6 +319,13 @@ describe("logins, author dashboard and admin area", { skip }, () => {
     assert.equal(upsert.email, "rita@example.com");
     assert.equal(upsert.lastName, "Reader");
     assert.ok(t.ghl.tags().includes("newsletter"));
+  });
+
+  it("the 6x9 template downloads without a sign-up, unchanged", async () => {
+    const file = await server.inject({ method: "GET", url: "/api/resources/6x9-template" });
+    assert.equal(file.statusCode, 200);
+    assert.equal(file.headers["content-disposition"], 'attachment; filename="AuthorsARC-6x9-Book-Template.docx"');
+    assert.equal(createHash("sha256").update(file.rawPayload).digest("hex"), "a5366838916a198569b4b1aed7951d4c850cdaa3f447d8f62227aae695070d29");
   });
 
   it("contact page message becomes a tagged contact with the message as a note", async () => {
