@@ -108,6 +108,8 @@ export interface GhlPort {
   getLocationContact(locationId: string, contactId: string, ctx: GhlContext): Promise<{ email: string; firstName: string; tags: string[] } | undefined>;
   updateLocationContact(locationId: string, contactId: string, body: Record<string, unknown>, ctx: GhlContext): Promise<boolean>;
   getContact(contactId: string, ctx: GhlContext): Promise<{ email: string; website: string; companyName: string; tags: string[] } | undefined>;
+  /** Text values of the custom fields of our own contact with this email; empty when there is none. */
+  contactFieldValues(email: string, ctx: GhlContext): Promise<string[]>;
   updateContact(contactId: string, body: Record<string, unknown>, ctx: GhlContext): Promise<boolean>;
   listCustomValues(locationId: string, ctx: GhlContext): Promise<CustomValue[] | undefined>;
   /** Contacts (fans) of a sub-account, newest first. */
@@ -340,6 +342,18 @@ export class GhlApi implements GhlPort {
     const text = (value: unknown): string => (typeof value === "string" ? value : "");
     const tags = Array.isArray(contact["tags"]) ? (contact["tags"] as unknown[]).map((tag) => String(tag).toLowerCase()) : [];
     return { email: text(contact["email"]), website: text(contact["website"]), companyName: text(contact["companyName"]), tags };
+  }
+
+  async contactFieldValues(email: string, ctx: GhlContext): Promise<string[]> {
+    const response = await this.#client.request<{ contact?: { email?: string; customFields?: Array<{ value?: unknown }> } | null }>({
+      method: "GET",
+      path: "/contacts/search/duplicate",
+      query: { locationId: this.#mainLocationId, email },
+      ctx,
+    });
+    const contact = response.data.contact;
+    if (contact?.email?.toLowerCase() !== email) return [];
+    return (contact.customFields ?? []).map((field) => field.value).filter((value): value is string => typeof value === "string");
   }
 
   async updateContact(contactId: string, body: Record<string, unknown>, ctx: GhlContext): Promise<boolean> {

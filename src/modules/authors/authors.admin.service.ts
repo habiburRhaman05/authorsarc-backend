@@ -4,6 +4,7 @@ import { authorEvents, authors, books, ghlCalls, sessions, users } from "../../d
 import { findUser, issueSetupToken } from "../auth/auth.service.ts";
 import { getAuthor, recordEvent, updateAuthor } from "./authors.repository.ts";
 import { cancelAuthor, syncPlanState } from "../billing/lifecycle.service.ts";
+import { reportedPayment } from "../billing/payment-match.service.ts";
 import { syncBookValues } from "../books/books.sync.ts";
 import { onboardingFromRecord } from "../onboarding/onboarding.input.ts";
 import { accessOf, tierOf } from "../plans/plans.access.ts";
@@ -83,6 +84,8 @@ export async function authorDetail(app: AppContext, emailRaw: string) {
     author: rest,
     access: accessOf(author, todayIn(app.config.TIMEZONE, app.now())),
     tier: tierOf(author),
+    /** The other email a waiting author says they paid with. */
+    reportedPayment: author.status === "pending_checkout" ? await reportedPayment(app.db, email) : null,
     links: {
       ghlAccount: author.locationId ? `${ghlBase}/v2/location/${author.locationId}/dashboard` : null,
       ghlBilling: author.locationId ? `${ghlBase}/v2/location/${author.locationId}/settings/company-billing` : null,
@@ -217,7 +220,7 @@ export async function attentionList(app: AppContext) {
     app.db
       .select({ email: authorEvents.email, kind: authorEvents.kind, detail: authorEvents.detail, createdAt: authorEvents.createdAt })
       .from(authorEvents)
-      .where(and(gte(authorEvents.createdAt, weekAgo), inArray(authorEvents.kind, ["webhook_failed", "build_failed", "books_sync_failed", "plan_change_unmatched", "duplicate_subaccount"])))
+      .where(and(gte(authorEvents.createdAt, weekAgo), inArray(authorEvents.kind, ["webhook_failed", "build_failed", "books_sync_failed", "plan_change_unmatched", "duplicate_subaccount", "payment_email_reported"])))
       .orderBy(desc(authorEvents.createdAt))
       .limit(40),
   ]);

@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { AppContext } from "../../context.ts";
+import { reportPaidEmail } from "../billing/payment-match.service.ts";
 import { buildStatus } from "./build-status.service.ts";
+import { findDemo } from "./demo.service.ts";
 import { signupSchema } from "./signup.schema.ts";
 import { handleSignup } from "./signup.service.ts";
 import { AppError, errorMessage } from "../../shared/errors.ts";
@@ -33,6 +35,8 @@ async function readSignupForm(request: FastifyRequest): Promise<{ fields: Record
 /** /api: sign-up, build progress and the ISBN lookup that pre-fills the form. */
 export async function onboardingRoutes(server: FastifyInstance, app: AppContext): Promise<void> {
   const signupLimit = rateLimit(15, HOUR, "too many submissions, try again later");
+  const paidEmailLimit = rateLimit(10, HOUR, "Too many tries. Please wait a little, or write to us.");
+  const demoLimit = rateLimit(10, HOUR, "Too many tries. Please paste the link of your demo, or try again later.");
   const isbnLimit = rateLimit(20, MINUTE, "slow down");
 
   server.post("/get-started", async (request) => {
@@ -56,6 +60,18 @@ export async function onboardingRoutes(server: FastifyInstance, app: AppContext)
     const query = queryOf(request);
     const token = typeof query["t"] === "string" ? query["t"] : undefined;
     return reply.header("cache-control", "no-store").send(await buildStatus(app, str(query["email"]), token));
+  });
+
+  server.post("/build-status/paid-email", async (request) => {
+    paidEmailLimit(visitorIp(request));
+    const body = inputOf(request);
+    await reportPaidEmail(app, { email: body["email"], token: body["t"], paidEmail: body["paidEmail"] });
+    return { ok: true };
+  });
+
+  server.post("/demo", async (request, reply) => {
+    demoLimit(visitorIp(request));
+    return reply.header("cache-control", "no-store").send({ demo: await findDemo(app, inputOf(request)["email"]) });
   });
 
   server.get("/isbn/:isbn", async (request, reply) => {

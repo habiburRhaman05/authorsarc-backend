@@ -20,7 +20,7 @@ export const trashStart = (app: AppContext): Date => new Date(app.now().getTime(
 /** Addresses the website already uses. */
 const TAKEN = new Set([
   "admin", "api", "aria", "assets", "books", "builder", "building", "choose-plan", "contact", "dashboard", "edit-site", "faq", "fonts", "get-started", "home",
-  "how-it-works", "index", "login", "logout", "our-story", "owner", "preview", "pricing", "privacy-policy", "reviews", "set-password", "sneak-peek", "templates", "testimonials",
+  "how-it-works", "index", "isbn-barcode", "login", "logout", "our-story", "owner", "preview", "pricing", "privacy-policy", "reviews", "set-password", "sneak-peek", "templates", "testimonials",
 ]);
 
 const detailsOf = (data: ContentData | null | undefined): { title: string; slug: string; inMenu: boolean } => {

@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { AppContext } from "../../context.ts";
 import type { User } from "../../db/schema.ts";
+import { linkPayment } from "../billing/payment-match.service.ts";
 import { logActivity } from "../activity/activity.service.ts";
 import { guards } from "../auth/auth.guard.ts";
 import { ownerStats, attentionList, listAuthors, authorDetail, loginLink, retryBuild, resync, reactivateAuthor, setAccess, deactivateAuthor, setLoginDisabled } from "./authors.admin.service.ts";
@@ -30,6 +31,7 @@ export async function adminAuthorsRoutes(server: FastifyInstance, app: AppContex
   server.post("/authors/:email/retry-build", staff("authors.support", logged("author.build_retried", (user, request) => retryBuild(app, email(request), user.email))));
   server.post("/authors/:email/resync", staff("authors.support", logged("author.synced", (user, request) => resync(app, email(request), bodyOf(request)["what"], user.email))));
 
+  server.post("/authors/:email/link-payment", staff("authors.manage", logged("author.payment_linked", (user, request) => linkPayment(app, email(request), bodyOf(request)["paidEmail"], user.email))));
   server.post("/authors/:email/reactivate", staff("authors.manage", logged("author.activated", (user, request) => reactivateAuthor(app, email(request), { ...bodyOf(request), by: user.email }))));
   server.post("/authors/:email/access", staff("authors.manage", logged("author.access_changed", (user, request) => setAccess(app, email(request), { ...bodyOf(request), by: user.email }))));
   server.post("/authors/:email/deactivate", staff("authors.manage", logged("author.deactivated", (user, request) => deactivateAuthor(app, email(request), user.email))));

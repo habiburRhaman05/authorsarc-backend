@@ -1,6 +1,7 @@
 import { JOBS, type AppContext } from "../../context.ts";
-import { findAuthorByContact, getAuthor, recordEvent, updateAuthor } from "../authors/authors.repository.ts";
+import { findAuthorByContact, recordEvent, updateAuthor } from "../authors/authors.repository.ts";
 import { syncPlanState } from "./lifecycle.service.ts";
+import { authorForPayment } from "./payment-match.service.ts";
 import { onboardingFromRecord } from "../onboarding/onboarding.input.ts";
 import { normEmail } from "../../shared/links.ts";
 import { clean } from "../../shared/text.ts";
@@ -20,11 +21,8 @@ export async function handleCheckout(app: AppContext, body: Body): Promise<{ sta
   const contactId = clean(body["contact_id"] ?? body["contactId"] ?? nested("id"));
   let email = normEmail(body["email"] ?? nested("email"));
   // The email on the card/order can differ from the sign-up email, so fall back to the GHL contact id.
-  let author = email === "" ? undefined : await getAuthor(app.db, email);
-  if (!author) {
-    author = await findAuthorByContact(app.db, contactId);
-    if (author) email = author.email;
-  }
+  const author = (await authorForPayment(app.db, email)) ?? (await findAuthorByContact(app.db, contactId));
+  if (author) email = author.email;
   if (email === "") {
     await recordEvent(app.db, "unknown", "checkout_unmatched", { fields: Object.keys(body).slice(0, 40) }).catch(() => {});
     return { started: false, tagged: false };

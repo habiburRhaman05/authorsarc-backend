@@ -27,6 +27,8 @@ export interface FakeGhl extends GhlPort {
   /** Tags a contact already has (by email) before an upsert: a returning fan. */
   contactTags: Record<string, string[]>;
   locationContacts: Record<string, { email: string; firstName: string; tags: string[] }>;
+  /** Custom field texts of a main sub-account contact, by email. */
+  contactFields: Record<string, string[]>;
   fans: Fan[];
   locationsByEmail: Record<string, string[]>;
   conversations: Conversation[];
@@ -57,6 +59,7 @@ export function fakeGhl(): FakeGhl {
     customValueData: {},
     contactTags: {},
     locationContacts: {},
+    contactFields: {},
     fans: [],
     locationsByEmail: {},
     conversations: [],
@@ -131,6 +134,11 @@ export function fakeGhl(): FakeGhl {
     async addTags(contactId, tags) {
       record("addTags", contactId, tags);
       maybeFail("addTags");
+    },
+    async contactFieldValues(email) {
+      record("contactFieldValues", email);
+      maybeFail("contactFieldValues");
+      return fake.contactFields[email] ?? [];
     },
     async getContact() {
       return undefined;

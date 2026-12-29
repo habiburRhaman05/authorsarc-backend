@@ -1,5 +1,6 @@
 import { JOBS, type AppContext } from "../../context.ts";
 import { findAuthorByContact, findAuthorByLocation, getAuthor, listTrialAuthorsWithContact, listUnpaidAuthorsWithContact, recordEvent, updateAuthor } from "../authors/authors.repository.ts";
+import { authorForPayment } from "./payment-match.service.ts";
 import { currentPlanOf, forgetCurrentPlan } from "../plans/plans.service.ts";
 import { changeTier } from "../plans/tiers.service.ts";
 import { addDays, todayIn } from "../../shared/dates.ts";
@@ -90,10 +91,9 @@ export async function reactivateView(app: AppContext, query: Query): Promise<Htm
  * Marks the author active, tags the contact and switches the site back on.
  */
 export async function handleInvoicePaid(app: AppContext, body: Query): Promise<{ activated: boolean }> {
-  const email = normEmail(body["email"]);
-  if (email === "") return { activated: false };
-  const author = await getAuthor(app.db, email);
+  const author = await authorForPayment(app.db, normEmail(body["email"]));
   if (!author) return { activated: false };
+  const { email } = author;
 
   const billing = author.billingStatus ?? "";
   const today = todayIn(app.config.TIMEZONE, app.now());
@@ -150,7 +150,7 @@ export async function handlePlanChanged(app: AppContext, body: Query): Promise<{
   const email = normEmail(body["email"] ?? nested("email"));
   const contactId = clean(body["contact_id"] ?? body["contactId"] ?? nested("id"));
   const locationId = clean(body["location_id"] ?? body["locationId"] ?? (typeof body["location"] === "object" && body["location"] !== null ? (body["location"] as Record<string, unknown>)["id"] : undefined));
-  let author = email !== "" ? await getAuthor(app.db, email) : undefined;
+  let author = await authorForPayment(app.db, email);
   if (!author && contactId !== "") author = await findAuthorByContact(app.db, contactId);
   if (!author && locationId !== "") author = await findAuthorByLocation(app.db, locationId);
   if (!author) {
