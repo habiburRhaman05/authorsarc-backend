@@ -23,6 +23,8 @@ export const JOBS = {
   tierChanged: "tier-changed",
   /** Fan-club email series values in GHL: on/off gate, and the texts re-filled with new author fields. */
   emailSync: "email-sync",
+  /** Someone used a free tool on the website: their contact, tag and count in the CRM. */
+  resourceContact: "resource-contact",
 } as const;
 
 export type JobName = (typeof JOBS)[keyof typeof JOBS];

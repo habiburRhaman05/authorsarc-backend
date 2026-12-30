@@ -368,3 +368,18 @@ export const media = pgTable(
   (table) => [index("media_created_idx").on(table.createdAt)],
 );
 export type Media = typeof media.$inferSelect;
+
+/** Who used the free tools on the website (see modules/resources), and how often. Copied to the contact in the CRM. */
+export const resourceUses = pgTable(
+  "resource_uses",
+  {
+    email: text("email").notNull(),
+    /** 6x9-template | isbn-barcode */
+    resource: text("resource").notNull(),
+    name: text("name").notNull(),
+    uses: integer("uses").notNull().default(0),
+    firstAt: timestamp("first_at", { withTimezone: true }).notNull().defaultNow(),
+    lastAt: timestamp("last_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.email, table.resource] })],
+);

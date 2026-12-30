@@ -1,3 +1,4 @@
+import { syncResourceContact } from "../modules/resources/resources.service.ts";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
@@ -321,11 +322,53 @@ describe("logins, author dashboard and admin area", { skip }, () => {
     assert.ok(t.ghl.tags().includes("newsletter"));
   });
 
-  it("the 6x9 template downloads without a sign-up, unchanged", async () => {
-    const file = await server.inject({ method: "GET", url: "/api/resources/6x9-template" });
+  it("the 6x9 template needs the form; the contact gets the tag and the number of downloads", async () => {
+    const get = (pass = "") => server.inject({ method: "GET", url: `/api/resources/6x9-template?pass=${encodeURIComponent(pass)}` });
+    const open = (payload: object, resource = "6x9-template") => server.inject({ method: "POST", url: `/api/resources/${resource}/open`, headers: json, payload });
+    for (const pass of ["", "x", "a.b", "e30."]) {
+      const refused = await get(pass);
+      assert.equal(refused.statusCode, 303);
+      assert.ok(refused.headers.location?.endsWith("/6x9temp"));
+    }
+    assert.equal((await open({ name: "", email: "tess@example.com" })).statusCode, 400);
+    assert.equal((await open({ name: "Tess", email: "nope" })).statusCode, 400);
+    assert.equal((await open({ name: "Tess", email: "tess@example.com" }, "constructor")).statusCode, 404);
+
+    const { pass } = (await open({ name: "Tess Writer", email: "Tess@Example.com" })).json();
+    const file = await get(pass);
     assert.equal(file.statusCode, 200);
     assert.equal(file.headers["content-disposition"], 'attachment; filename="AuthorsARC-6x9-Book-Template.docx"');
     assert.equal(createHash("sha256").update(file.rawPayload).digest("hex"), "a5366838916a198569b4b1aed7951d4c850cdaa3f447d8f62227aae695070d29");
+    assert.equal((await get(`${pass.slice(0, -2)}xx`)).statusCode, 303, "a changed pass is refused");
+    const barcodePass = (await open({ name: "Tess", email: "tess@example.com" }, "isbn-barcode")).json().pass;
+    assert.equal((await get(barcodePass)).statusCode, 303, "a barcode pass does not open the template");
+
+    // A second download, with a new name: one contact, updated, count 2.
+    await open({ name: "Tess Author", email: "tess@example.com" });
+    t.ghl.calls.length = 0;
+    await syncResourceContact(t.app, "tess@example.com", "6x9-template");
+    const upsert = t.ghl.calls.find((c) => c.op === "upsertContact")!;
+    assert.equal((upsert.args[0] as any).lastName, "Author");
+    assert.deepEqual(upsert.args[1], [{ id: "cf-6x9_template_downloads", field_value: "2" }]);
+    assert.deepEqual(t.ghl.tags(), ["6x9-template"]);
+  });
+
+  it("a barcode download needs the form and is counted; a CRM problem is retried", async () => {
+    const post = (path: string, payload: object) => server.inject({ method: "POST", url: `/api/resources/isbn-barcode/${path}`, headers: json, remoteAddress: "10.8.8.8", payload });
+    assert.equal((await post("use", {})).statusCode, 401);
+    const { pass } = (await post("open", { name: "Bo Coder", email: "bo@example.com" })).json();
+    for (let i = 0; i < 3; i++) assert.equal((await post("use", { pass })).statusCode, 200);
+    assert.ok(t.queued.some((job) => job.name === "resource-contact" && job.data["email"] === "bo@example.com"));
+
+    // Without the custom field the contact and tag are saved, and the job fails so the queue tries again.
+    t.ghl.calls.length = 0;
+    t.ghl.failOn.add("locationContactFields");
+    await assert.rejects(syncResourceContact(t.app, "bo@example.com", "isbn-barcode"));
+    t.ghl.failOn.delete("locationContactFields");
+    assert.deepEqual(t.ghl.tags(), ["isbn-barcode"]);
+    t.ghl.calls.length = 0;
+    await syncResourceContact(t.app, "bo@example.com", "isbn-barcode");
+    assert.deepEqual(t.ghl.calls.find((c) => c.op === "upsertContact")?.args[1], [{ id: "cf-isbn_barcode_downloads", field_value: "3" }]);
   });
 
   it("contact page message becomes a tagged contact with the message as a note", async () => {

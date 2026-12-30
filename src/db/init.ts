@@ -26,6 +26,15 @@ const STATEMENTS = [
     created_at timestamptz not null default now()
   )`,
   `create index if not exists author_events_email_idx on author_events (email, created_at)`,
+  `create table if not exists resource_uses (
+    email text not null,
+    resource text not null,
+    name text not null,
+    uses integer not null default 0,
+    first_at timestamptz not null default now(),
+    last_at timestamptz not null default now(),
+    primary key (email, resource)
+  )`,
   `create table if not exists ghl_calls (
     id bigserial primary key,
     at timestamptz not null default now(),

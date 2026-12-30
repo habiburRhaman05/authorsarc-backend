@@ -9,6 +9,7 @@ import { makeCover3d } from "./modules/onboarding/cover-3d.service.ts";
 import type { OnboardingInput } from "./modules/onboarding/onboarding.input.ts";
 import { runTrialBuild, markBuildFailed } from "./modules/onboarding/trial-build.service.ts";
 import { applyTierChange } from "./modules/plans/tiers.service.ts";
+import { syncResourceContact, type Resource } from "./modules/resources/resources.service.ts";
 import { writePageLinks } from "./modules/site/page-links.service.ts";
 import { writeAuthorValues } from "./modules/site/site-values.service.ts";
 
@@ -23,6 +24,7 @@ const JOB_OPTIONS = {
   [JOBS.cleanupUnpaid]: { retryLimit: 2, retryDelay: 60, expireInSeconds: 900 },
   [JOBS.tierChanged]: { retryLimit: 5, retryDelay: 60, retryBackoff: true, expireInSeconds: 900 },
   [JOBS.emailSync]: { retryLimit: 5, retryDelay: 60, retryBackoff: true, expireInSeconds: 900 },
+  [JOBS.resourceContact]: { retryLimit: 8, retryDelay: 30, retryBackoff: true, expireInSeconds: 300 },
 } as const satisfies Record<JobName, object>;
 
 export function createBoss(databaseUrl: string): PgBoss {
@@ -64,6 +66,9 @@ export async function registerWorkers(boss: PgBoss, app: AppContext): Promise<vo
   });
   await boss.work<{ email: string; rerender?: boolean }>(JOBS.emailSync, async (jobs) => {
     for (const job of jobs) await runEmailSync(app, job.data.email, job.data.rerender === true);
+  });
+  await boss.work<{ email: string; resource: Resource }>(JOBS.resourceContact, async (jobs) => {
+    for (const job of jobs) await syncResourceContact(app, job.data.email, job.data.resource);
   });
   await boss.work<{ email: string; active: boolean }>(JOBS.siteActive, async (jobs) => {
     for (const job of jobs) await applySiteActive(app, job.data.email, job.data.active);
