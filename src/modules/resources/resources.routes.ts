@@ -4,7 +4,7 @@ import type { AppContext } from "../../context.ts";
 import { AppError } from "../../shared/errors.ts";
 import { HOUR, rateLimit } from "../../shared/http/rate-limit.ts";
 import { bodyOf, pathParam, queryOf, visitorIp } from "../../shared/http/request.ts";
-import { isResource, openResource, readPass, useBarcode } from "./resources.service.ts";
+import { countDownload, isResource, openResource, readPass } from "./resources.service.ts";
 
 /** Kept outside every public folder; only the address below hands it out. Same depth from src/ and dist/. */
 const TEMPLATE_FILE = new URL("../../../assets/6x9-book-template.docx", import.meta.url);
@@ -22,9 +22,11 @@ export async function resourcesRoutes(server: FastifyInstance, app: AppContext):
     return openResource(app, resource, bodyOf(request));
   });
 
-  server.post("/isbn-barcode/use", async (request) => {
+  server.post("/:resource/use", async (request) => {
     useLimit(visitorIp(request));
-    await useBarcode(app, bodyOf(request));
+    const resource = pathParam(request, "resource");
+    if (!isResource(resource) || resource === "6x9-template") throw new AppError(404, "not found");
+    await countDownload(app, resource, bodyOf(request));
     return { ok: true };
   });
 

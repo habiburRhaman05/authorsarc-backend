@@ -12,10 +12,18 @@ export async function joinNewsletter(app: AppContext, input: Record<string, unkn
   if (!/\p{L}/u.test(name)) throw new AppError(400, "Enter your name.");
   const [firstName = "", ...rest] = name.split(" ");
   const ctx = { flow: "newsletter", email };
+  // Where they joined, for the CRM: a page of our website, like /pricing.
+  const page = /^\/[a-z0-9/-]{0,100}$/i.exec(str(input["page"]))?.[0];
   try {
+    const field = { key: "joined_list_from", name: "Joined List From", dataType: "TEXT" } as const;
+    const ids = page && await app.ghl.locationContactFields(app.ghl.mainLocationId, [field], ctx).catch((error: unknown) => {
+      app.log.warn({ route: "newsletter", message: errorMessage(error) }, "joined-from field unavailable");
+      return undefined;
+    });
     const contactId = await app.ghl.upsertContact(
       { name, firstName, lastName: rest.join(" "), email, phone: "", source: "AuthorsARC newsletter (Join the ARC)", website: "" },
       ctx,
+      page && ids ? [{ id: ids[field.key]!, field_value: page === "/" ? "Home page" : page }] : undefined,
     );
     await app.ghl.addTags(contactId, ["newsletter", "join-the-arc"], ctx);
   } catch (error) {

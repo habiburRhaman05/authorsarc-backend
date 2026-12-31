@@ -35,6 +35,7 @@ const STATEMENTS = [
     last_at timestamptz not null default now(),
     primary key (email, resource)
   )`,
+  `alter table resource_uses add column if not exists consent_at timestamptz`,
   `create table if not exists ghl_calls (
     id bigserial primary key,
     at timestamptz not null default now(),

@@ -9,7 +9,7 @@ import { makeCover3d } from "./modules/onboarding/cover-3d.service.ts";
 import type { OnboardingInput } from "./modules/onboarding/onboarding.input.ts";
 import { runTrialBuild, markBuildFailed } from "./modules/onboarding/trial-build.service.ts";
 import { applyTierChange } from "./modules/plans/tiers.service.ts";
-import { syncResourceContact, type Resource } from "./modules/resources/resources.service.ts";
+import { syncResourceContact, type ResourceJob } from "./modules/resources/resources.service.ts";
 import { writePageLinks } from "./modules/site/page-links.service.ts";
 import { writeAuthorValues } from "./modules/site/site-values.service.ts";
 
@@ -67,8 +67,8 @@ export async function registerWorkers(boss: PgBoss, app: AppContext): Promise<vo
   await boss.work<{ email: string; rerender?: boolean }>(JOBS.emailSync, async (jobs) => {
     for (const job of jobs) await runEmailSync(app, job.data.email, job.data.rerender === true);
   });
-  await boss.work<{ email: string; resource: Resource }>(JOBS.resourceContact, async (jobs) => {
-    for (const job of jobs) await syncResourceContact(app, job.data.email, job.data.resource);
+  await boss.work<ResourceJob>(JOBS.resourceContact, async (jobs) => {
+    for (const job of jobs) await syncResourceContact(app, job.data);
   });
   await boss.work<{ email: string; active: boolean }>(JOBS.siteActive, async (jobs) => {
     for (const job of jobs) await applySiteActive(app, job.data.email, job.data.active);

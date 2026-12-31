@@ -374,12 +374,14 @@ export const resourceUses = pgTable(
   "resource_uses",
   {
     email: text("email").notNull(),
-    /** 6x9-template | isbn-barcode */
+    /** 6x9-template | isbn-barcode | 3d-book-mockup */
     resource: text("resource").notNull(),
     name: text("name").notNull(),
     uses: integer("uses").notNull().default(0),
     firstAt: timestamp("first_at", { withTimezone: true }).notNull().defaultNow(),
     lastAt: timestamp("last_at", { withTimezone: true }).notNull().defaultNow(),
+    /** When they last said yes to emails in this tool's form. */
+    consentAt: timestamp("consent_at", { withTimezone: true }),
   },
   (table) => [primaryKey({ columns: [table.email, table.resource] })],
 );

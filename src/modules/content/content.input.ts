@@ -2,7 +2,7 @@ import { AppError } from "../../shared/errors.ts";
 import type { Permission } from "../auth/auth.roles.ts";
 
 /** The parts of the website that can be edited. Their fields and built-in texts live in the frontend (src/content). */
-export const CONTENT_KEYS = ["contact", "faqs", "home", "howItWorks", "ourStory", "pricing", "pricingPage", "privacy", "reviews", "reviewsPage", "seo", "settings", "templates"] as const;
+export const CONTENT_KEYS = ["contact", "faqs", "freeResources", "home", "howItWorks", "ourStory", "pricing", "pricingPage", "privacy", "reviews", "reviewsPage", "seo", "settings", "templates"] as const;
 type FixedKey = (typeof CONTENT_KEYS)[number];
 /** A page the team made themselves (table site_pages). */
 export type PageId = `page-${string}`;

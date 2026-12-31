@@ -320,6 +320,17 @@ describe("logins, author dashboard and admin area", { skip }, () => {
     assert.equal(upsert.email, "rita@example.com");
     assert.equal(upsert.lastName, "Reader");
     assert.ok(t.ghl.tags().includes("newsletter"));
+    // The page they joined from is kept; anything that is no page of ours is ignored, and a missing field stops nobody.
+    const fieldsFor = async (page: unknown) => {
+      t.ghl.calls.length = 0;
+      assert.equal((await post({ name: "Rita", email: "rita@example.com", page })).statusCode, 200);
+      return t.ghl.calls.find((c) => c.op === "upsertContact")?.args[1];
+    };
+    assert.deepEqual(await fieldsFor("/pricing"), [{ id: "cf-joined_list_from", field_value: "/pricing" }]);
+    assert.equal(await fieldsFor("https://evil.example"), undefined);
+    t.ghl.failOn.add("locationContactFields");
+    assert.equal(await fieldsFor("/pricing"), undefined);
+    t.ghl.failOn.delete("locationContactFields");
   });
 
   it("the 6x9 template needs the form; the contact gets the tag and the number of downloads", async () => {
@@ -346,7 +357,7 @@ describe("logins, author dashboard and admin area", { skip }, () => {
     // A second download, with a new name: one contact, updated, count 2.
     await open({ name: "Tess Author", email: "tess@example.com" });
     t.ghl.calls.length = 0;
-    await syncResourceContact(t.app, "tess@example.com", "6x9-template");
+    await syncResourceContact(t.app, { email: "tess@example.com", resource: "6x9-template" });
     const upsert = t.ghl.calls.find((c) => c.op === "upsertContact")!;
     assert.equal((upsert.args[0] as any).lastName, "Author");
     assert.deepEqual(upsert.args[1], [{ id: "cf-6x9_template_downloads", field_value: "2" }]);
@@ -363,12 +374,40 @@ describe("logins, author dashboard and admin area", { skip }, () => {
     // Without the custom field the contact and tag are saved, and the job fails so the queue tries again.
     t.ghl.calls.length = 0;
     t.ghl.failOn.add("locationContactFields");
-    await assert.rejects(syncResourceContact(t.app, "bo@example.com", "isbn-barcode"));
+    await assert.rejects(syncResourceContact(t.app, { email: "bo@example.com", resource: "isbn-barcode" }));
     t.ghl.failOn.delete("locationContactFields");
     assert.deepEqual(t.ghl.tags(), ["isbn-barcode"]);
     t.ghl.calls.length = 0;
-    await syncResourceContact(t.app, "bo@example.com", "isbn-barcode");
+    await syncResourceContact(t.app, { email: "bo@example.com", resource: "isbn-barcode" });
     assert.deepEqual(t.ghl.calls.find((c) => c.op === "upsertContact")?.args[1], [{ id: "cf-isbn_barcode_downloads", field_value: "3" }]);
+  });
+
+  it("the mockup maker saves the email answer and the book; an earlier yes stays", async () => {
+    const post = (path: string, payload: object) => server.inject({ method: "POST", url: `/api/resources/${path}`, headers: json, remoteAddress: "10.7.7.7", payload });
+    const lastJob = () => t.queued.filter((job) => job.name === "resource-contact").at(-1)!.data as any;
+    const run = async () => {
+      t.ghl.calls.length = 0;
+      await syncResourceContact(t.app, lastJob());
+      return Object.fromEntries((t.ghl.calls.find((c) => c.op === "upsertContact")!.args[1] as any[]).map((f) => [f.id, f.field_value]));
+    };
+    assert.equal((await post("6x9-template/use", {})).statusCode, 404);
+    const who = { name: "Mo", email: "mo@example.com" };
+    await post("isbn-barcode/open", { ...who, consent: "true" }); // only a real tick counts
+    assert.deepEqual(await run(), { "cf-isbn_barcode_downloads": "0", "cf-email_marketing_consent": "No" });
+    assert.deepEqual(t.ghl.tags(), ["isbn-barcode"]);
+
+    const { pass } = (await post("3d-book-mockup/open", { ...who, consent: true, bookTitle: " Night  Ferry ", authorName: "" })).json();
+    assert.deepEqual(await run(), { "cf-3d_mockup_downloads": "0", "cf-email_marketing_consent": "Yes", "cf-email_consent_date": t.app.now().toISOString().slice(0, 10), "cf-mockup_book_title": "Night Ferry" });
+    assert.deepEqual(t.ghl.tags(), ["3d-book-mockup", "email-opt-in"]);
+
+    // A download only counts: it never writes the consent again, so an unsubscribe in the CRM stays.
+    assert.equal((await post("3d-book-mockup/use", { pass, authorName: "Mo Writer" })).statusCode, 200);
+    assert.equal((await post("isbn-barcode/use", { pass })).statusCode, 401);
+    assert.deepEqual(await run(), { "cf-3d_mockup_downloads": "1", "cf-mockup_author_name": "Mo Writer" });
+    assert.deepEqual(t.ghl.tags(), ["3d-book-mockup"]);
+
+    await post("6x9-template/open", { ...who, consent: false });
+    assert.deepEqual(await run(), { "cf-6x9_template_downloads": "1" });
   });
 
   it("contact page message becomes a tagged contact with the message as a note", async () => {
