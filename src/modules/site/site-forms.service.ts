@@ -1,7 +1,7 @@
 import type { AppContext } from "../../context.ts";
 import type { Author } from "../../db/schema.ts";
 import { findAuthorByLocation } from "../authors/authors.repository.ts";
-import { deliverAfterSignup } from "../lead-magnet/downloads.service.ts";
+import { prepareSignup } from "../lead-magnet/downloads.service.ts";
 
 /**
  * Forms on an author's own website (the template's "Join the reader list" and "Send a message" forms).
@@ -38,7 +38,11 @@ export async function submitSiteForm(app: AppContext, locationId: string, input:
   if (!author || author.cancelledAt) return { status: 404, body: { error: "This form is not connected yet." } };
 
   const source = kind === "fan" ? "Website: reader list" : "Website: contact form";
+  const failed = (error: unknown) =>
+    void app.log.error({ route: "site-form", locationId, message: error instanceof Error ? error.message : String(error) }, "free book for a signup failed");
   try {
+    // A problem with the free book must never lose the reader.
+    const book = kind === "fan" ? await prepareSignup(app, author as Author & { locationId: string }, { email, firstName }).catch(failed) : undefined;
     const saved = await app.ghl.addSiteLead(
       locationId,
       {
@@ -49,14 +53,11 @@ export async function submitSiteForm(app: AppContext, locationId: string, input:
         source,
         tags: TAGS[kind] as string[],
         note: kind === "contact" ? `Message from the website contact form:\n\n${message}` : "",
+        ...(book ? { customFields: book.customFields } : {}),
       },
       { flow: "site-form", email: author.email },
     );
-    if (kind === "fan") {
-      await deliverAfterSignup(app, author as Author & { locationId: string }, { email, firstName }, saved).catch((error: unknown) =>
-        app.log.error({ route: "site-form", locationId, message: error instanceof Error ? error.message : String(error) }, "lead magnet: delivery after signup failed"),
-      );
-    }
+    await book?.afterSave(saved).catch(failed);
     return { status: 200, body: { ok: true } };
   } catch (error) {
     app.log.error({ route: "site-form", locationId, message: error instanceof Error ? error.message : String(error) }, "site form failed");

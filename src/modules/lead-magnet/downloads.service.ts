@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
-import { and, count, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import type { AppContext } from "../../context.ts";
 import { downloadCodes, downloads, type Author, type DownloadCode, type LeadMagnet } from "../../db/schema.ts";
 import { findAuthorByLocation, getAuthor, recordEvent } from "../authors/authors.repository.ts";
@@ -86,19 +86,39 @@ export async function sendDeliveryEmail(app: AppContext, author: Author & { loca
 }
 
 /**
- * After a fan-club signup on the website. The series' Email 01 carries the fan's own link (see claimPage), so nothing is
- * sent here while it runs for them; a returning fan or a paused series gets the book straight away instead.
+ * Fan-club signup with a live free book, called BEFORE the contact is saved: GHL starts the series on the fan-club tag,
+ * so the link and code must be on the contact before that tag (addSiteLead saves the fields first, then adds the tags).
+ * Returns the fields to save and what to do once the contact is saved.
  */
-export async function deliverAfterSignup(app: AppContext, author: Author & { locationId: string }, fan: { email: string; firstName: string }, saved: { id: string; tagsBefore: string[]; addedAt?: string }) {
+export async function prepareSignup(app: AppContext, author: Author & { locationId: string }, fan: { email: string; firstName: string }) {
   const magnet = await leadMagnetOf(app, author.email);
-  if (!isLive(author, magnet)) return;
-  // GHL starts the series for a new fan-club tag. On a GHL form its workflow may have added the tag before us, so a contact made just now is new too.
-  const madeNow = saved.addedAt !== undefined && app.now().getTime() - Date.parse(saved.addedAt) < 5 * 60_000;
-  const fresh = await getAuthor(app.db, author.email);
-  if ((madeNow || !saved.tagsBefore.includes("fan-club")) && fresh && seriesShouldRun(app, fresh)) return;
-  await issueToContact(app, author, magnet, { ...fan, contactId: saved.id });
-  await recordEvent(app.db, author.email, "lead_magnet_issued", { contactId: saved.id, via: "direct" });
+  if (!isLive(author, magnet)) return undefined;
+  const justNow = new Date(app.now().getTime() - JUST_NOW_MS);
+  // The form sent twice: the code already in their welcome email must keep working.
+  const [pending] = await app.db
+    .select({ id: downloadCodes.id })
+    .from(downloadCodes)
+    .where(and(eq(downloadCodes.locationId, author.locationId), eq(downloadCodes.fanEmail, fan.email), eq(downloadCodes.status, "new"), isNotNull(downloadCodes.contactId), gte(downloadCodes.createdAt, justNow)))
+    .limit(1);
+  if (pending) return undefined;
+  const ids = await fieldIds(app, author);
+  const issued = await issueCode(app, author, { email: fan.email });
+  const values = { title: magnet.title, url: issued.url, code: issued.code, status: "sent" };
+  return {
+    customFields: Object.entries(values).map(([field, value]) => ({ id: ids[LM_FIELDS[field as keyof typeof values].key]!, field_value: value })),
+    async afterSave(saved: { id: string; tagsBefore: string[]; addedAt?: string }) {
+      await app.db.update(downloadCodes).set({ contactId: saved.id }).where(eq(downloadCodes.id, issued.row.id));
+      // The series sends Email 01 (with the link and code) only for a new fan-club tag while it runs. A returning fan or a
+      // paused series gets the book straight away instead. A contact made just now counts as new even if it has the tag.
+      const madeNow = saved.addedAt !== undefined && Date.parse(saved.addedAt) > justNow.getTime();
+      const fresh = await getAuthor(app.db, author.email);
+      const seriesSends = Boolean(fresh && seriesShouldRun(app, fresh)) && (madeNow || !saved.tagsBefore.includes("fan-club"));
+      if (!seriesSends) await sendDeliveryEmail(app, author, magnet, { contactId: saved.id, firstName: fan.firstName }, issued);
+      await recordEvent(app.db, author.email, "lead_magnet_issued", { contactId: saved.id, via: seriesSends ? "series" : "direct" });
+    },
+  };
 }
+const JUST_NOW_MS = 5 * 60_000;
 
 /** New link and code: on the fan's contact and by email. */
 async function issueToContact(app: AppContext, author: Author & { locationId: string }, magnet: LeadMagnet, fan: { contactId: string; email: string; firstName: string }) {
@@ -254,8 +274,8 @@ export async function downloadPage(app: AppContext, token: string, cookie: strin
 }
 
 /**
- * /d/for/:locationId/:contactId — the link in the series emails. GET changes nothing (email scanners open links); the
- * button (POST) emails the fan their first code. Once a fan has a code, both lead to its page, which handles the rest.
+ * /d/for/:locationId/:contactId — the link in the series emails. It leads to the page of the fan's newest code. Only a
+ * fan without any code (e.g. the tag was added by hand) is offered one by email; GET itself changes nothing (email scanners open links).
  */
 export async function claimPage(app: AppContext, locationId: string, contactId: string, send: boolean, ip: string): Promise<PageResult> {
   const invalid = html(404, "", { kind: "invalid" }, EMPTY_INFO);

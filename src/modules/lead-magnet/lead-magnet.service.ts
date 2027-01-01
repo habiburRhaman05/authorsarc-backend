@@ -50,14 +50,14 @@ export function isLive(author: Author | undefined, magnet: LeadMagnet | undefine
 
 // ---- Email boxes (custom values) ----
 
-/**
- * The fan's own page in the emails. It needs only the contact id, which GHL always has: a code saved on the contact can
- * come too late, because GHL sends Email 01 the moment the form is submitted.
- */
+/** The fan's own page in the emails. It needs only the contact id, which GHL always has, so the link can never be empty. */
 const claimLink = (base: string, locationId: string): string => `${base.replace(/\/$/, "")}/d/for/${locationId}/{{contact.id}}`;
 
-/** The free book box. With a code (our own delivery email) it shows the code; in the series the link page emails one. */
-export function boxHtml(magnet: Pick<LeadMagnet, "title" | "subtitle" | "coverUrl">, link: { url: string; code?: string }): string {
+/** In the series emails GHL fills in the code from the contact (saved at signup, before the fan-club tag). */
+const CODE_MERGE_TAG = `{{contact.${LM_FIELDS.code.key}}}`;
+
+/** The free book box: the link and the fan's one-time code. */
+export function boxHtml(magnet: Pick<LeadMagnet, "title" | "subtitle" | "coverUrl">, link: { url: string; code: string }): string {
   const cover = magnet.coverUrl && /^https:\/\//.test(magnet.coverUrl)
     ? `<td width="96" valign="top" style="padding:0 16px 0 0;"><img src="${escapeHtml(magnet.coverUrl)}" width="96" alt="" style="display:block;width:96px;height:auto;border:0;border-radius:4px;"></td>`
     : "";
@@ -69,10 +69,8 @@ export function boxHtml(magnet: Pick<LeadMagnet, "title" | "subtitle" | "coverUr
     (magnet.subtitle ? `<p style="margin:0 0 12px;font-size:14px;line-height:20px;color:#5c5c5c;">${escapeHtml(magnet.subtitle)}</p>` : `<p style="margin:0 0 12px;"></p>`) +
     `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 10px;"><tr><td bgcolor="${BRAND}" style="background-color:${BRAND};border-radius:6px;">` +
     `<a href="${link.url}" style="display:inline-block;padding:11px 20px;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:bold;color:#ffffff;text-decoration:none;">Download your free book</a></td></tr></table>` +
-    (link.code
-      ? `<p style="margin:0;font-size:14px;line-height:20px;">Your code: <strong style="font-family:'Courier New',Courier,monospace;font-size:16px;letter-spacing:1px;">${escapeHtml(link.code)}</strong></p>` +
-        `<p style="margin:4px 0 0;font-size:12px;line-height:18px;color:#7a7a7a;">The link asks for this code. It works once and is valid for 30 days.</p>`
-      : `<p style="margin:0;font-size:12px;line-height:18px;color:#7a7a7a;">The page will email you a one-time code to open your book.</p>`) +
+    `<p style="margin:0;font-size:14px;line-height:20px;">Your code: <strong style="font-family:'Courier New',Courier,monospace;font-size:16px;letter-spacing:1px;">${escapeHtml(link.code)}</strong></p>` +
+    `<p style="margin:4px 0 0;font-size:12px;line-height:18px;color:#7a7a7a;">The link asks for this code. It works once and is valid for 30 days.</p>` +
     `</td></tr></table></td></tr></table>`
   );
 }
@@ -81,7 +79,7 @@ export function reminderHtml(magnet: Pick<LeadMagnet, "title">, url: string): st
   return (
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 20px;"><tr><td bgcolor="#fbf3ea" style="background-color:#fbf3ea;border-left:3px solid ${BRAND};padding:14px 16px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:${INK};">` +
     `<strong>In case you missed it:</strong> your free copy of <em>${escapeHtml(magnet.title)}</em> is still waiting. ` +
-    `<a href="${url}" style="color:${BRAND};font-weight:bold;">Download it here</a>.` +
+    `<a href="${url}" style="color:${BRAND};font-weight:bold;">Download it here</a> with your code <strong style="font-family:'Courier New',Courier,monospace;">${CODE_MERGE_TAG}</strong>.` +
     `</td></tr></table>`
   );
 }
@@ -96,7 +94,7 @@ export async function syncLeadMagnetValues(app: AppContext, email: string): Prom
   if (!list) return undefined;
   const url = claimLink(app.config.PUBLIC_BASE_URL, author.locationId);
   const changed = [
-    await writeValue(app, author.locationId, list, BOX_NAME, on ? boxHtml(magnet, { url }) : "", email),
+    await writeValue(app, author.locationId, list, BOX_NAME, on ? boxHtml(magnet, { url, code: CODE_MERGE_TAG }) : "", email),
     await writeValue(app, author.locationId, list, REMINDER_NAME, on ? reminderHtml(magnet, url) : "", email),
   ];
   if (changed.some(Boolean)) await recordEvent(app.db, email, "lead_magnet_synced", { on });

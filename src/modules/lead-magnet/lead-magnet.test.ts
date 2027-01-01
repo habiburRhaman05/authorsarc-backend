@@ -29,11 +29,10 @@ describe("lead magnet: file checks and email box", () => {
     assert.equal(sniffBookFile(Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 0])), undefined, "a plain zip is not an EPUB");
   });
 
-  it("the box carries the fan's own link, a code only in our own email, and escapes the author's text", () => {
-    const html = boxHtml({ title: 'Free <b>"book"</b>', subtitle: "A & B", coverUrl: "javascript:alert(1)" }, { url: "https://api.example.com/d/for/loc/{{contact.id}}" });
+  it("the box carries the fan's own link and code, and escapes the author's text", () => {
+    const html = boxHtml({ title: 'Free <b>"book"</b>', subtitle: "A & B", coverUrl: "javascript:alert(1)" }, { url: "https://api.example.com/d/for/loc/{{contact.id}}", code: "ABCD-2345" });
     assert.match(html, /href="https:\/\/api\.example\.com\/d\/for\/loc\/\{\{contact\.id\}\}"/);
-    assert.equal(/Your code|aa_download/.test(html), false, "nothing that can arrive empty");
-    assert.match(boxHtml({ title: "B", subtitle: "", coverUrl: "" }, { url: "https://x.example", code: "ABCD-2345" }), /Your code: .*ABCD-2345/);
+    assert.match(html, /Your code: .*ABCD-2345/);
     assert.match(html, /Free &lt;b&gt;&quot;book&quot;&lt;\/b&gt;/);
     assert.match(html, /A &amp; B/);
     assert.equal(html.includes("javascript:"), false, "only https covers");
@@ -77,15 +76,15 @@ describe("lead magnet: setup, signup delivery and one-time download", { skip }, 
   const signup = (email: string, firstName = "Fay") =>
     server.inject({ method: "POST", url: `/api/public/forms/${LOC}`, headers: json, payload: { form: "fan", firstName, email } });
   const lead = (email: string) => `lead-${email.split("@")[0]}`;
-  /** The button in Email 01, then "Email me my code". */
+  /** A fan without a code opens the link and presses "Email me my code". */
   const claim = async (email: string, firstName = "Fay") => {
     t.ghl.locationContacts[lead(email)] = { email, firstName, tags: ["fan-club"] };
     return server.inject({ method: "POST", url: `/d/for/${LOC}/${lead(email)}`, headers: { "content-type": "application/x-www-form-urlencoded" }, payload: "" });
   };
   /** The link and code saved on the fan's contact. */
   const issuedFor = (email: string) => {
-    const call = [...t.ghl.calls].reverse().find((c) => c.op === "updateLocationContact" && c.args[1] === lead(email));
-    const fields = ((call?.args[2] as any)?.customFields ?? []) as Array<{ id: string; field_value: string }>;
+    const call = [...t.ghl.calls].reverse().find((c) => (c.op === "updateLocationContact" && c.args[1] === lead(email)) || (c.op === "addSiteLead" && (c.args[1] as any).email === email));
+    const fields = ((call?.args[call.op === "addSiteLead" ? 1 : 2] as any)?.customFields ?? []) as Array<{ id: string; field_value: string }>;
     const get = (key: string) => fields.find((f) => f.id === `cf-${key}`)?.field_value ?? "";
     const url = get("aa_download_url");
     return { url, code: get("aa_download_code"), token: url.split("/d/")[1] ?? "", title: get("aa_lead_magnet"), status: get("aa_download_status") };
@@ -148,6 +147,8 @@ describe("lead magnet: setup, signup delivery and one-time download", { skip }, 
     await switchOn();
     assert.match(t.ghl.customValueData[BOX_NAME]!, /Chapter One/);
     assert.ok(t.ghl.customValueData[BOX_NAME]!.includes(`https://api.example.com/d/for/${LOC}/{{contact.id}}`));
+    assert.ok(t.ghl.customValueData[BOX_NAME]!.includes("{{contact.aa_download_code}}"));
+    assert.ok(t.ghl.customValueData[REMINDER_NAME]!.includes("{{contact.aa_download_code}}"));
     assert.ok(t.ghl.customValueData[REMINDER_NAME]!.includes(`/d/for/${LOC}/{{contact.id}}`));
     assert.match(t.ghl.customValueData[REMINDER_NAME]!, /In case you missed it/);
     const card = (await server.inject({ method: "GET", url: `/api/public/lead-magnet/${LOC}` })).json() as any;
@@ -160,33 +161,56 @@ describe("lead magnet: setup, signup delivery and one-time download", { skip }, 
     assert.deepEqual((await server.inject({ method: "GET", url: `/api/public/lead-magnet/${LOC}` })).json(), { active: false });
   });
 
-  it("signup: the series sends Email 01; its link emails the fan one code, once", async () => {
+  it("signup: the link and code are saved with the contact, so the one welcome email carries both", async () => {
     await switchOn();
     t.ghl.calls.length = 0;
     assert.equal((await signup("fan1@example.com")).statusCode, 200);
-    assert.deepEqual((t.ghl.calls.find((c) => c.op === "addSiteLead")!.args[1] as any).tags, ["fan-club", "website-form"]);
     const sends = () => t.ghl.calls.filter((c) => c.op === "sendMessage");
-    assert.equal(sends().length, 0, "the workflow sends Email 01");
-
-    const url = `/d/for/${LOC}/lead-fan1`;
-    const ask = await server.inject({ method: "GET", url });
-    assert.match(ask.body, /Email me my code/);
-    assert.equal((await t.app.db.select().from(downloadCodes)).length, 0, "opening the link sends nothing");
-    const [a, b] = await Promise.all([claim("fan1@example.com"), claim("fan1@example.com")]);
-    assert.deepEqual([a!.statusCode, b!.statusCode], [303, 303]);
-    assert.equal(sends().length, 1, "a double click sends one email");
+    assert.deepEqual((t.ghl.calls.find((c) => c.op === "addSiteLead")!.args[1] as any).tags, ["fan-club", "website-form"]);
     const issued = issuedFor("fan1@example.com");
     assert.match(issued.code, /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
-    assert.equal(a!.headers.location, `/d/${issued.token}`);
-    assert.ok((sends()[0]!.args[1] as any).html.includes(issued.code));
     assert.equal(issued.title, "Chapter One");
     assert.equal(issued.status, "sent");
+    assert.equal(sends().length, 0, "the workflow sends Email 01, no second email");
     const [row] = await t.app.db.select().from(downloadCodes);
     assert.equal(row!.contactId, "lead-fan1");
     assert.notEqual(row!.codeHash, issued.code, "the code is stored hashed");
-    assert.equal((await server.inject({ method: "GET", url })).headers.location, `/d/${issued.token}`, "opened again: straight to the code page");
-    assert.equal((await claim("fan1@example.com")).statusCode, 303);
+
+    const open = await server.inject({ method: "GET", url: `/d/for/${LOC}/lead-fan1` });
+    assert.deepEqual([open.statusCode, open.headers.location], [303, `/d/${issued.token}`], "the email's link goes straight to the code page");
+    assert.match((await server.inject({ method: "GET", url: `/d/${issued.token}` })).body, /Enter the code/);
+
+    await signup("fan1@example.com");
+    const codes = await t.app.db.select().from(downloadCodes);
+    assert.deepEqual(codes.map((c) => c.status), ["new"], "the form sent twice keeps the code from the email");
+  });
+
+  it("a fan without a code (tag added by hand) gets one by email from the link, once", async () => {
+    await switchOn();
+    t.ghl.calls.length = 0;
+    const sends = () => t.ghl.calls.filter((c) => c.op === "sendMessage");
+    const ask = await server.inject({ method: "GET", url: `/d/for/${LOC}/lead-hand1` });
+    assert.match(ask.body, /Email me my code/);
+    assert.equal((await t.app.db.select().from(downloadCodes)).length, 0, "opening the link sends nothing");
+    const [a, b] = await Promise.all([claim("hand1@example.com"), claim("hand1@example.com")]);
+    assert.deepEqual([a!.statusCode, b!.statusCode], [303, 303]);
+    assert.equal(sends().length, 1, "a double click sends one email");
+    const issued = issuedFor("hand1@example.com");
+    assert.equal(a!.headers.location, `/d/${issued.token}`);
+    assert.ok((sends()[0]!.args[1] as any).html.includes(issued.code));
+    assert.equal((await claim("hand1@example.com")).statusCode, 303);
     assert.equal(sends().length, 1);
+  });
+
+  it("a free book problem never loses the reader", async () => {
+    await switchOn();
+    t.ghl.failOn.add("locationContactFields");
+    try {
+      assert.equal((await signup("safe@example.com")).statusCode, 200);
+      assert.ok(t.ghl.calls.some((c) => c.op === "addSiteLead" && (c.args[1] as any).email === "safe@example.com"));
+    } finally {
+      t.ghl.failOn.delete("locationContactFields");
+    }
   });
 
   it("the email link refuses unknown contacts and sites, and closes when the book is off", async () => {
@@ -217,7 +241,6 @@ describe("lead magnet: setup, signup delivery and one-time download", { skip }, 
   it("download: opening the link uses nothing; a correct code downloads once; then 'used'", async () => {
     await switchOn();
     await signup("dl@example.com");
-    await claim("dl@example.com");
     const { token, code } = issuedFor("dl@example.com");
     const page = await server.inject({ method: "GET", url: `/d/${token}` });
     assert.equal(page.statusCode, 200);
@@ -255,7 +278,6 @@ describe("lead magnet: setup, signup delivery and one-time download", { skip }, 
   it("five wrong codes lock the link for an hour", async () => {
     await switchOn();
     await signup("wrong@example.com");
-    await claim("wrong@example.com");
     const { token, code } = issuedFor("wrong@example.com");
     const post = (c: string) => server.inject({ method: "POST", url: `/d/${token}`, headers: { "content-type": "application/x-www-form-urlencoded", "x-forwarded-for": "203.0.113.9" }, payload: `code=${c}` });
     for (let i = 0; i < 4; i++) assert.match((await post("AAAA-AAAA")).body, /isn&#39;t right/);
@@ -268,7 +290,6 @@ describe("lead magnet: setup, signup delivery and one-time download", { skip }, 
   it("new code by email: not twice a day; the old code stops working", async () => {
     await switchOn();
     await signup("again@example.com", "Ann");
-    await claim("again@example.com", "Ann");
     const first = issuedFor("again@example.com");
     t.ghl.locationContacts["lead-again"] = { email: "again@example.com", firstName: "Ann", tags: ["fan-club"] };
     await server.inject({ method: "POST", url: `/d/${first.token}`, headers: { "content-type": "application/x-www-form-urlencoded" }, payload: `code=${first.code}` });
@@ -287,7 +308,6 @@ describe("lead magnet: setup, signup delivery and one-time download", { skip }, 
   it("a downgrade empties the boxes and closes the download page; the file is kept", async () => {
     await switchOn();
     await signup("late@example.com");
-    await claim("late@example.com");
     const { token } = issuedFor("late@example.com");
     await updateAuthor(t.app.db, EMAIL, { planTier: "foundation" });
     await applyTierChange(t.app, EMAIL, "foundation");

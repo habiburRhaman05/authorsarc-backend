@@ -6,7 +6,7 @@ import { isAmazonUrl } from "../../shared/amazon.ts";
 import { AppError, errorMessage } from "../../shared/errors.ts";
 import { str } from "../../shared/http/request.ts";
 import { findAuthorByLocation, getAuthor } from "../authors/authors.repository.ts";
-import { deliverAfterSignup } from "../lead-magnet/downloads.service.ts";
+import { prepareSignup } from "../lead-magnet/downloads.service.ts";
 
 /**
  * The "Buy my book" pop-up on an author's website. Every way out of it leads to Amazon:
@@ -77,6 +77,8 @@ export async function syncBookClick(app: AppContext, id: number): Promise<void> 
 
   const ids = await app.ghl.locationContactFields(locationId, Object.values(READER_FIELDS), ctx);
   const values: Array<[ContactFieldDef, string]> = [[READER_FIELDS.title, click.bookTitle], [READER_FIELDS.link, click.link], [READER_FIELDS.count, String(seen!.count)], [READER_FIELDS.last, day(click.at)]];
+  const failed = (error: unknown) => void app.log.error({ ...ctx, message: errorMessage(error) }, "free book after a book click failed");
+  const book = joins ? await prepareSignup(app, { ...author, locationId }, { email: click.readerEmail, firstName: click.readerName ?? "" }).catch(failed) : undefined;
   const saved = await app.ghl.addSiteLead(locationId, {
     firstName: click.readerName ?? "",
     lastName: "",
@@ -85,10 +87,10 @@ export async function syncBookClick(app: AppContext, id: number): Promise<void> 
     source: "Website: buy button",
     tags: joins ? [CLICK_TAG, "fan-club", "website-form"] : [CLICK_TAG],
     note: "",
-    customFields: values.filter(([, value]) => value !== "").map(([def, value]) => ({ id: ids[def.key]!, field_value: value })),
+    customFields: values.filter(([, value]) => value !== "").map(([def, value]) => ({ id: ids[def.key]!, field_value: value })).concat(book?.customFields ?? []),
   }, ctx);
   await app.db.update(bookClicks).set({ savedAt: app.now() }).where(eq(bookClicks.id, id));
-  if (joins) await deliverAfterSignup(app, { ...author, locationId }, { email: click.readerEmail, firstName: click.readerName ?? "" }, saved).catch((error: unknown) => app.log.error({ ...ctx, message: errorMessage(error) }, "free book after a book click failed"));
+  await book?.afterSave(saved).catch(failed);
 }
 
 /** Daily job: how many buyers each author's website sent to Amazon, on the author's contact in the AuthorsARC CRM. Only numbers. */
