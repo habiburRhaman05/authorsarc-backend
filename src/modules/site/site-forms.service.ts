@@ -1,7 +1,7 @@
 import type { AppContext } from "../../context.ts";
 import type { Author } from "../../db/schema.ts";
 import { findAuthorByLocation } from "../authors/authors.repository.ts";
-import { prepareSignupDelivery } from "../lead-magnet/downloads.service.ts";
+import { deliverAfterSignup } from "../lead-magnet/downloads.service.ts";
 
 /**
  * Forms on an author's own website (the template's "Join the reader list" and "Send a message" forms).
@@ -38,16 +38,6 @@ export async function submitSiteForm(app: AppContext, locationId: string, input:
   if (!author || author.cancelledAt) return { status: 404, body: { error: "This form is not connected yet." } };
 
   const source = kind === "fan" ? "Website: reader list" : "Website: contact form";
-  // Free book (lead magnet): the fan's link and code go into the same save that adds the fan-club tag.
-  // A problem here must never lose the signup: the fan is saved without the book, and the author can send it later.
-  let delivery: Awaited<ReturnType<typeof prepareSignupDelivery>>;
-  if (kind === "fan") {
-    try {
-      delivery = await prepareSignupDelivery(app, author as Author & { locationId: string }, { email, firstName });
-    } catch (error) {
-      app.log.error({ route: "site-form", locationId, message: error instanceof Error ? error.message : String(error) }, "lead magnet: code not issued");
-    }
-  }
   try {
     const saved = await app.ghl.addSiteLead(
       locationId,
@@ -59,12 +49,11 @@ export async function submitSiteForm(app: AppContext, locationId: string, input:
         source,
         tags: TAGS[kind] as string[],
         note: kind === "contact" ? `Message from the website contact form:\n\n${message}` : "",
-        ...(delivery ? { customFields: delivery.customFields } : {}),
       },
       { flow: "site-form", email: author.email },
     );
-    if (delivery) {
-      await delivery.afterSave(saved.id, saved.tagsBefore).catch((error: unknown) =>
+    if (kind === "fan") {
+      await deliverAfterSignup(app, author as Author & { locationId: string }, { email, firstName }, saved).catch((error: unknown) =>
         app.log.error({ route: "site-form", locationId, message: error instanceof Error ? error.message : String(error) }, "lead magnet: delivery after signup failed"),
       );
     }

@@ -1,12 +1,12 @@
 import { and, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { JOBS, type AppContext } from "../../context.ts";
-import { authors, bookClicks, type Author } from "../../db/schema.ts";
+import { authors, bookClicks } from "../../db/schema.ts";
 import type { ContactFieldDef } from "../../integrations/ghl/api.ts";
 import { isAmazonUrl } from "../../shared/amazon.ts";
 import { AppError, errorMessage } from "../../shared/errors.ts";
 import { str } from "../../shared/http/request.ts";
 import { findAuthorByLocation, getAuthor } from "../authors/authors.repository.ts";
-import { prepareSignupDelivery } from "../lead-magnet/downloads.service.ts";
+import { deliverAfterSignup } from "../lead-magnet/downloads.service.ts";
 
 /**
  * The "Buy my book" pop-up on an author's website. Every way out of it leads to Amazon:
@@ -74,7 +74,6 @@ export async function syncBookClick(app: AppContext, id: number): Promise<void> 
   const [seen] = await app.db.select({ count: sql<number>`count(*)::int`, saved: sql<number>`count(${bookClicks.savedAt})::int` }).from(bookClicks).where(mine);
   // Joining (welcome emails, free book) happens once. Later clicks only update the book fields.
   const joins = !seen!.saved;
-  const delivery = joins ? await freeBook(app, { ...author, locationId }, click.readerEmail, click.readerName ?? "") : undefined;
 
   const ids = await app.ghl.locationContactFields(locationId, Object.values(READER_FIELDS), ctx);
   const values: Array<[ContactFieldDef, string]> = [[READER_FIELDS.title, click.bookTitle], [READER_FIELDS.link, click.link], [READER_FIELDS.count, String(seen!.count)], [READER_FIELDS.last, day(click.at)]];
@@ -86,20 +85,10 @@ export async function syncBookClick(app: AppContext, id: number): Promise<void> 
     source: "Website: buy button",
     tags: joins ? [CLICK_TAG, "fan-club", "website-form"] : [CLICK_TAG],
     note: "",
-    customFields: [...values.filter(([, value]) => value !== "").map(([def, value]) => ({ id: ids[def.key]!, field_value: value })), ...(delivery?.customFields ?? [])],
+    customFields: values.filter(([, value]) => value !== "").map(([def, value]) => ({ id: ids[def.key]!, field_value: value })),
   }, ctx);
   await app.db.update(bookClicks).set({ savedAt: app.now() }).where(eq(bookClicks.id, id));
-  await delivery?.afterSave(saved.id, saved.tagsBefore).catch((error: unknown) => app.log.error({ ...ctx, message: errorMessage(error) }, "free book after a book click failed"));
-}
-
-/** The author's free book for new readers. A problem here must never lose the reader. */
-async function freeBook(app: AppContext, author: Author & { locationId: string }, email: string, firstName: string) {
-  try {
-    return await prepareSignupDelivery(app, author, { email, firstName });
-  } catch (error) {
-    app.log.error({ flow: "book-click", email: author.email, message: errorMessage(error) }, "free book not prepared");
-    return undefined;
-  }
+  if (joins) await deliverAfterSignup(app, { ...author, locationId }, { email: click.readerEmail, firstName: click.readerName ?? "" }, saved).catch((error: unknown) => app.log.error({ ...ctx, message: errorMessage(error) }, "free book after a book click failed"));
 }
 
 /** Daily job: how many buyers each author's website sent to Amazon, on the author's contact in the AuthorsARC CRM. Only numbers. */

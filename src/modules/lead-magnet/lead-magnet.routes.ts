@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { AppContext } from "../../context.ts";
 import { guards } from "../auth/auth.guard.ts";
 import { findAuthorByLocation } from "../authors/authors.repository.ts";
-import { leadMagnetStats, sendFreeBookToFan, type PageResult, downloadPage, submitCode, resendCode, downloadFile } from "./downloads.service.ts";
+import { leadMagnetStats, sendFreeBookToFan, type PageResult, claimPage, downloadPage, submitCode, resendCode, downloadFile } from "./downloads.service.ts";
 import { getMyLeadMagnet, saveMyLeadMagnet, MAX_FILE_BYTES, uploadMyLeadMagnetFile, publicLeadMagnet } from "./lead-magnet.service.ts";
 import { AppError } from "../../shared/errors.ts";
 import { rateLimit, HOUR } from "../../shared/http/rate-limit.ts";
@@ -41,6 +41,10 @@ export async function downloadRoutes(server: FastifyInstance, app: AppContext): 
   const send = (reply: FastifyReply, result: PageResult) => reply.code(result.status).headers(result.headers).send(result.body);
   const token = (request: FastifyRequest) => pathParam(request, "token");
 
+  for (const method of ["GET", "POST"] as const) {
+    server.route({ method, url: "/for/:locationId/:contactId", handler: async (request, reply) =>
+      send(reply, await claimPage(app, pathParam(request, "locationId"), pathParam(request, "contactId"), method === "POST", visitorIp(request))) });
+  }
   server.get("/:token", async (request, reply) => send(reply, await downloadPage(app, token(request), request.headers.cookie)));
   server.post("/:token", async (request, reply) => send(reply, await submitCode(app, token(request), bodyOf(request)["code"], visitorIp(request), request.headers.cookie)));
   server.post("/:token/resend", async (request, reply) => send(reply, await resendCode(app, token(request), visitorIp(request), request.headers.cookie)));

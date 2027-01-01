@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
-import { and, count, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import type { AppContext } from "../../context.ts";
 import { downloadCodes, downloads, type Author, type DownloadCode, type LeadMagnet } from "../../db/schema.ts";
 import { findAuthorByLocation, getAuthor, recordEvent } from "../authors/authors.repository.ts";
@@ -80,39 +80,32 @@ async function writeContactRecord(app: AppContext, author: Author & { locationId
 export async function sendDeliveryEmail(app: AppContext, author: Author & { locationId: string }, magnet: LeadMagnet, fan: { contactId: string; firstName: string }, link: { url: string; code: string }) {
   const values = authorFieldValues(author, undefined);
   const hello = `<p style="margin:0 0 16px;">Hi ${escapeHtml(fan.firstName || "there")},</p><p style="margin:0 0 16px;">Here is your free book, as promised. Enjoy!</p>`;
-  const box = boxHtml(magnet).replace(/\{\{contact\.aa_download_url\}\}/g, escapeHtml(link.url)).replace(/\{\{contact\.aa_download_code\}\}/g, escapeHtml(link.code));
+  const box = boxHtml(magnet, { url: escapeHtml(link.url), code: link.code });
   const subject = `Your free book: ${magnet.title}`;
   await app.ghl.sendMessage(author.locationId, { contactId: fan.contactId, type: "Email", subject, text: `Your free book: ${link.url} Code: ${link.code}`, html: framedEmail(subject, hello + box, values.author_name, false) }, ctxOf(author.email));
 }
 
 /**
- * Fan-club signup with a live lead magnet: called by the site form BEFORE the contact is saved, so the link and code
- * go into the same upsert that adds the fan-club tag (the workflow then always sees them).
- * Returns the custom fields for the upsert and a function to run once the contact id is known.
+ * After a fan-club signup on the website. The series' Email 01 carries the fan's own link (see claimPage), so nothing is
+ * sent here while it runs for them; a returning fan or a paused series gets the book straight away instead.
  */
-export async function prepareSignupDelivery(app: AppContext, author: Author & { locationId: string }, fan: { email: string; firstName: string }) {
+export async function deliverAfterSignup(app: AppContext, author: Author & { locationId: string }, fan: { email: string; firstName: string }, saved: { id: string; tagsBefore: string[]; addedAt?: string }) {
   const magnet = await leadMagnetOf(app, author.email);
-  if (!isLive(author, magnet)) return undefined;
-  const ids = await fieldIds(app, author);
-  const issued = await issueCode(app, author, { email: fan.email });
-  const customFields = [
-    { id: ids[LM_FIELDS.title.key]!, field_value: magnet.title },
-    { id: ids[LM_FIELDS.url.key]!, field_value: issued.url },
-    { id: ids[LM_FIELDS.code.key]!, field_value: issued.code },
-    { id: ids[LM_FIELDS.status.key]!, field_value: "sent" },
-  ];
-  return {
-    customFields,
-    async afterSave(contactId: string, tagsBefore: string[]) {
-      await app.db.update(downloadCodes).set({ contactId }).where(eq(downloadCodes.id, issued.row.id));
-      // GHL starts the series (Email 01 with the box) only for a new fan-club tag while the series runs.
-      // A returning fan or a paused series gets the book straight away instead.
-      const fresh = await getAuthor(app.db, author.email);
-      const seriesSends = Boolean(fresh && seriesShouldRun(app, fresh)) && !tagsBefore.includes("fan-club");
-      if (!seriesSends) await sendDeliveryEmail(app, author, magnet, { contactId, firstName: fan.firstName }, issued);
-      await recordEvent(app.db, author.email, "lead_magnet_issued", { contactId, via: seriesSends ? "series" : "direct" });
-    },
-  };
+  if (!isLive(author, magnet)) return;
+  // GHL starts the series for a new fan-club tag. On a GHL form its workflow may have added the tag before us, so a contact made just now is new too.
+  const madeNow = saved.addedAt !== undefined && app.now().getTime() - Date.parse(saved.addedAt) < 5 * 60_000;
+  const fresh = await getAuthor(app.db, author.email);
+  if ((madeNow || !saved.tagsBefore.includes("fan-club")) && fresh && seriesShouldRun(app, fresh)) return;
+  await issueToContact(app, author, magnet, { ...fan, contactId: saved.id });
+  await recordEvent(app.db, author.email, "lead_magnet_issued", { contactId: saved.id, via: "direct" });
+}
+
+/** New link and code: on the fan's contact and by email. */
+async function issueToContact(app: AppContext, author: Author & { locationId: string }, magnet: LeadMagnet, fan: { contactId: string; email: string; firstName: string }) {
+  const issued = await issueCode(app, author, { email: fan.email, contactId: fan.contactId });
+  await writeContactRecord(app, author, fan.contactId, { title: magnet.title, url: issued.url, code: issued.code, status: "sent" });
+  await sendDeliveryEmail(app, author, magnet, fan, issued);
+  return issued;
 }
 
 // ---- Download page ----
@@ -127,6 +120,7 @@ const PAGE_HEADERS = {
 };
 
 type PageState =
+  | { kind: "ask"; action: string }
   | { kind: "code"; error?: string }
   | { kind: "ready" }
   | { kind: "used"; note?: string }
@@ -141,8 +135,10 @@ function page(token: string, state: PageState, info: { authorName: string; title
   const resend = `<form method="post" action="/d/${t}/resend"><button class="ghost" type="submit">Send me a new code</button></form>`;
   const body = (() => {
     switch (state.kind) {
+      case "ask":
+        return `<p>We'll email you a one-time code to open your free book.</p><form method="post" action="${escapeHtml(state.action)}"><button type="submit">Email me my code</button></form>`;
       case "code":
-        return `<p>Enter the code from your email to download your free book.</p>
+        return `<p>Enter the code from your email to download your free book. New codes can take a minute to arrive.</p>
 <form method="post" action="/d/${t}" autocomplete="off">
 <label for="code">Your code</label>
 <input id="code" name="code" inputmode="text" autocapitalize="characters" spellcheck="false" maxlength="12" placeholder="ABCD-2345" required autofocus>
@@ -256,6 +252,44 @@ export async function downloadPage(app: AppContext, token: string, cookie: strin
   const state = stateOf(app, l, cookie);
   return html(state.kind === "gone" ? 410 : 200, token, state, l.info);
 }
+
+/**
+ * /d/for/:locationId/:contactId — the link in the series emails. GET changes nothing (email scanners open links); the
+ * button (POST) emails the fan their first code. Once a fan has a code, both lead to its page, which handles the rest.
+ */
+export async function claimPage(app: AppContext, locationId: string, contactId: string, send: boolean, ip: string): Promise<PageResult> {
+  const invalid = html(404, "", { kind: "invalid" }, EMPTY_INFO);
+  if (!/^[A-Za-z0-9]{8,40}$/.test(locationId) || !/^[A-Za-z0-9_-]{6,64}$/.test(contactId)) return invalid;
+  const author = await findAuthorByLocation(app.db, locationId);
+  if (!author?.locationId) return invalid;
+  const located = author as Author & { locationId: string };
+  const magnet = await leadMagnetOf(app, author.email);
+  const info = { authorName: authorFieldValues(author, undefined).author_name, title: magnet?.title ?? "", subtitle: magnet?.subtitle ?? "", coverUrl: magnet?.coverUrl ?? "" };
+  if (!isLive(author, magnet)) return html(410, "", { kind: "gone" }, info);
+  const toCode = (token: string): PageResult => ({ status: 303, headers: { location: `/d/${token}`, "cache-control": "no-store" }, body: "" });
+  const latest = async () =>
+    (await app.db.select({ token: downloadCodes.token }).from(downloadCodes).where(and(eq(downloadCodes.locationId, locationId), eq(downloadCodes.contactId, contactId))).orderBy(desc(downloadCodes.id)).limit(1))[0];
+  const existing = await latest();
+  if (existing) return toCode(existing.token);
+  if (!send) return html(200, "", { kind: "ask", action: `/d/for/${locationId}/${contactId}` }, info);
+  if (tooManyPosts(app, ip)) return html(429, "", { kind: "ask", action: `/d/for/${locationId}/${contactId}` }, info);
+  // A double click must not send two emails.
+  const key = `${locationId}:${contactId}`;
+  let job = claims.get(key);
+  if (!job) {
+    job = (async () => {
+      const contact = await app.ghl.getLocationContact(locationId, contactId, ctxOf(author.email));
+      if (!contact?.email) return undefined;
+      const issued = await issueToContact(app, located, magnet, { contactId, email: contact.email, firstName: contact.firstName });
+      await recordEvent(app.db, author.email, "lead_magnet_issued", { contactId, via: "link" });
+      return issued.row.token;
+    })().finally(() => claims.delete(key));
+    claims.set(key, job);
+  }
+  const token = await job;
+  return token ? toCode(token) : invalid;
+}
+const claims = new Map<string, Promise<string | undefined>>();
 
 /** POST /d/:token — checks the code; a correct one is used up and opens the 10-minute download window. */
 export async function submitCode(app: AppContext, token: string, rawCode: unknown, ip: string, cookie: string | undefined): Promise<PageResult> {

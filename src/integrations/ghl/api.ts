@@ -101,7 +101,7 @@ export interface GhlPort {
   /** Adds a note to a contact (contact-form messages). */
   addNote(contactId: string, body: string, ctx: GhlContext): Promise<void>;
   /** A visitor of an author's website (fan-club signup or contact message) becomes a contact in that author's sub-account. */
-  addSiteLead(locationId: string, lead: SiteLead, ctx: GhlContext): Promise<{ id: string; tagsBefore: string[] }>;
+  addSiteLead(locationId: string, lead: SiteLead, ctx: GhlContext): Promise<{ id: string; tagsBefore: string[]; addedAt?: string }>;
   /** Ids of contact custom fields in a sub-account, found by key or name, created when missing. */
   locationContactFields(locationId: string, defs: ContactFieldDef[], ctx: GhlContext): Promise<Record<string, string>>;
   /** A contact in an author's sub-account. */
@@ -256,7 +256,7 @@ export class GhlApi implements GhlPort {
     });
   }
 
-  async addSiteLead(locationId: string, lead: SiteLead, ctx: GhlContext): Promise<{ id: string; tagsBefore: string[] }> {
+  async addSiteLead(locationId: string, lead: SiteLead, ctx: GhlContext): Promise<{ id: string; tagsBefore: string[]; addedAt?: string }> {
     const name = `${lead.firstName} ${lead.lastName}`.trim();
     const response = await this.#client.request<ContactResponse>({
       method: "POST",
@@ -276,7 +276,8 @@ export class GhlApi implements GhlPort {
     // Tags are added (never replaced), so a returning fan keeps the tags they already had.
     if (lead.tags.length) await this.#client.request({ method: "POST", path: `/contacts/${id}/tags`, body: { tags: lead.tags }, locationId, ctx });
     if (lead.note) await this.#client.request({ method: "POST", path: `/contacts/${id}/notes`, body: { body: lead.note }, locationId, ctx });
-    return { id, tagsBefore };
+    const added = (response.data.contact as Record<string, unknown> | undefined)?.["dateAdded"];
+    return { id, tagsBefore, ...(typeof added === "string" ? { addedAt: added } : {}) };
   }
 
   readonly #locationFieldIds = new Map<string, string>();
