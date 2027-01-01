@@ -36,6 +36,17 @@ const STATEMENTS = [
     primary key (email, resource)
   )`,
   `alter table resource_uses add column if not exists consent_at timestamptz`,
+  `create table if not exists book_clicks (
+    id bigserial primary key,
+    author_email text not null,
+    book_title text not null,
+    link text not null,
+    reader_email text,
+    reader_name text,
+    at timestamptz not null default now(),
+    saved_at timestamptz
+  )`,
+  `create index if not exists book_clicks_author_idx on book_clicks (author_email, at)`,
   `create table if not exists ghl_calls (
     id bigserial primary key,
     at timestamptz not null default now(),

@@ -2,6 +2,7 @@ import { PgBoss } from "pg-boss";
 import { directDatabaseUrl } from "./config.ts";
 import { JOBS, type AppContext, type JobName, type JobQueue } from "./context.ts";
 import { getAuthor } from "./modules/authors/authors.repository.ts";
+import { syncBookClick, syncBookClickTotals } from "./modules/book-clicks/book-clicks.service.ts";
 import { applySiteActive, cleanupUnpaid, expireTrials } from "./modules/billing/lifecycle.service.ts";
 import { runEmailSync } from "./modules/emails/emails.service.ts";
 import { emptyTrash } from "./modules/content/pages.service.ts";
@@ -25,6 +26,8 @@ const JOB_OPTIONS = {
   [JOBS.tierChanged]: { retryLimit: 5, retryDelay: 60, retryBackoff: true, expireInSeconds: 900 },
   [JOBS.emailSync]: { retryLimit: 5, retryDelay: 60, retryBackoff: true, expireInSeconds: 900 },
   [JOBS.resourceContact]: { retryLimit: 8, retryDelay: 30, retryBackoff: true, expireInSeconds: 300 },
+  [JOBS.bookClick]: { retryLimit: 8, retryDelay: 30, retryBackoff: true, expireInSeconds: 300 },
+  [JOBS.bookClickTotals]: { retryLimit: 2, retryDelay: 60, expireInSeconds: 1800 },
 } as const satisfies Record<JobName, object>;
 
 export function createBoss(databaseUrl: string): PgBoss {
@@ -70,6 +73,12 @@ export async function registerWorkers(boss: PgBoss, app: AppContext): Promise<vo
   await boss.work<ResourceJob>(JOBS.resourceContact, async (jobs) => {
     for (const job of jobs) await syncResourceContact(app, job.data);
   });
+  await boss.work<{ id: number }>(JOBS.bookClick, async (jobs) => {
+    for (const job of jobs) await syncBookClick(app, job.data.id);
+  });
+  await boss.work(JOBS.bookClickTotals, async () => {
+    app.log.info(await syncBookClickTotals(app), "book click totals run finished");
+  });
   await boss.work<{ email: string; active: boolean }>(JOBS.siteActive, async (jobs) => {
     for (const job of jobs) await applySiteActive(app, job.data.email, job.data.active);
   });
@@ -101,4 +110,5 @@ export async function registerWorkers(boss: PgBoss, app: AppContext): Promise<vo
   // Same times Make used (09:00 and 09:30 New York).
   await boss.schedule(JOBS.expireTrials, "0 9 * * *", null, { tz: app.config.TIMEZONE });
   await boss.schedule(JOBS.cleanupUnpaid, "30 9 * * *", null, { tz: app.config.TIMEZONE });
+  await boss.schedule(JOBS.bookClickTotals, "0 3 * * *", null, { tz: app.config.TIMEZONE });
 }

@@ -25,6 +25,10 @@ export const JOBS = {
   emailSync: "email-sync",
   /** Someone used a free tool on the website: their contact, tag and count in the CRM. */
   resourceContact: "resource-contact",
+  /** A reader left their email in the "Buy my book" pop-up of an author's website: their contact in that author's CRM. */
+  bookClick: "book-click",
+  /** Once a day: each author's Amazon clicks on their contact in the AuthorsARC CRM. */
+  bookClickTotals: "book-click-totals",
 } as const;
 
 export type JobName = (typeof JOBS)[keyof typeof JOBS];

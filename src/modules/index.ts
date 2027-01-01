@@ -5,6 +5,7 @@ import { authRoutes } from "./auth/auth.routes.ts";
 import { adminAuthorsRoutes } from "./authors/authors.admin.routes.ts";
 import { myOverviewRoutes } from "./authors/my-overview.routes.ts";
 import { mySubscriptionRoutes, billingPageRoutes } from "./billing/billing.routes.ts";
+import { publicBookClickRoutes } from "./book-clicks/book-clicks.routes.ts";
 import { myBooksRoutes, publicBooksRoutes, booksEmbedRoutes } from "./books/books.routes.ts";
 import { contactRoutes } from "./contact/contact.routes.ts";
 import { adminContentRoutes, publicContentRoutes } from "./content/content.routes.ts";
@@ -39,7 +40,7 @@ export async function registerModules(server: FastifyInstance, app: AppContext):
 
   // The AuthorsARC website and the authors' own websites (no login).
   await group("/api", publicPlansRoutes, onboardingRoutes, contactRoutes);
-  await group("/api/public", publicSiteRoutes, publicBooksRoutes, publicReviewsRoutes, publicLeadMagnetRoutes, publicContentRoutes);
+  await group("/api/public", publicSiteRoutes, publicBooksRoutes, publicReviewsRoutes, publicLeadMagnetRoutes, publicContentRoutes, publicBookClickRoutes);
   await group("/api/resources", resourcesRoutes);
   await group("/embed", booksEmbedRoutes);
   await group("/d", downloadRoutes);

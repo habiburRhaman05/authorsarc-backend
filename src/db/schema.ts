@@ -385,3 +385,20 @@ export const resourceUses = pgTable(
   },
   (table) => [primaryKey({ columns: [table.email, table.resource] })],
 );
+
+/** One click through to Amazon from an author's website. Reader details only when they asked for the author's updates. */
+export const bookClicks = pgTable(
+  "book_clicks",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    authorEmail: text("author_email").notNull(),
+    bookTitle: text("book_title").notNull(),
+    link: text("link").notNull(),
+    readerEmail: text("reader_email"),
+    readerName: text("reader_name"),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    /** When the reader's contact was saved in the author's sub-account. */
+    savedAt: timestamp("saved_at", { withTimezone: true }),
+  },
+  (table) => [index("book_clicks_author_idx").on(table.authorEmail, table.at)],
+);
