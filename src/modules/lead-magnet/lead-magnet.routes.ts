@@ -48,9 +48,15 @@ export async function downloadRoutes(server: FastifyInstance, app: AppContext): 
   server.get("/:token", async (request, reply) => send(reply, await downloadPage(app, token(request), request.headers.cookie)));
   server.post("/:token", async (request, reply) => send(reply, await submitCode(app, token(request), bodyOf(request)["code"], visitorIp(request), request.headers.cookie)));
   server.post("/:token/resend", async (request, reply) => send(reply, await resendCode(app, token(request), visitorIp(request), request.headers.cookie)));
-  server.get("/:token/file", async (request, reply) => {
+  // No HEAD here: it would use up the one download without sending the file.
+  server.get("/:token/file", { exposeHeadRoute: false }, async (request, reply) => {
     const result = await downloadFile(app, token(request), request.headers.cookie);
     if ("error" in result) return send(reply, result.error);
+    let finished = false;
+    reply.raw.once("finish", () => (finished = true));
+    reply.raw.once("close", () => {
+      if (!finished) result.giveBack().catch((error: unknown) => app.log.error({ message: String(error) }, "free book: could not reopen a broken download"));
+    });
     return reply.headers(result.headers).send(result.stream);
   });
 }

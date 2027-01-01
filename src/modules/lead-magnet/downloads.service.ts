@@ -11,7 +11,8 @@ import { AppError } from "../../shared/errors.ts";
 /**
  * Lead magnet delivery (R10): a personal link and a one-time code for each fan.
  *  - Opening the link changes nothing (email scanners open links); only a correct code uses it up.
- *  - After a correct code the same browser may download for 10 minutes (retries), then "already used".
+ *  - One code, one download: a correct code lets the same browser fetch the file once. Only a download that breaks off
+ *    before the end can be tried again, within 10 minutes; after that it is "already used".
  *  - 5 wrong codes lock the link for an hour; posts are rate limited per visitor.
  *  - The code is stored only as a keyed hash; the file is streamed by us, its location never shown.
  *  - Each fan's contact in the author's CRM carries the link, code, status, download count and last download date.
@@ -165,7 +166,7 @@ function page(token: string, state: PageState, info: { authorName: string; title
 ${state.error ? `<p class="error" role="alert">${escapeHtml(state.error)}</p>` : ""}
 <button type="submit">Download</button></form>`;
       case "ready":
-        return `<p>Your download should start by itself. If it doesn't:</p><a class="button" href="/d/${t}/file">Download again</a><p class="small">You can download again for a few minutes.</p>`;
+        return `<p>Your book is downloading. Thank you for reading.</p><p class="small">If the download stops before it finishes, reload this page within ${WINDOW_MINUTES} minutes.</p>`;
       case "used":
         return `<p>This code has already been used.</p>${state.note ? `<p class="small">${escapeHtml(state.note)}</p>` : ""}${resend}`;
       case "expired":
@@ -311,7 +312,7 @@ export async function claimPage(app: AppContext, locationId: string, contactId: 
 }
 const claims = new Map<string, Promise<string | undefined>>();
 
-/** POST /d/:token — checks the code; a correct one is used up and opens the 10-minute download window. */
+/** POST /d/:token — checks the code; a correct one is used up and allows one download within 10 minutes. */
 export async function submitCode(app: AppContext, token: string, rawCode: unknown, ip: string, cookie: string | undefined): Promise<PageResult> {
   const l = await load(app, token);
   if (!l) return html(404, token, { kind: "invalid" }, EMPTY_INFO);
@@ -354,7 +355,10 @@ export async function submitCode(app: AppContext, token: string, rawCode: unknow
   return html(200, token, { kind: "ready" }, l.info, { "set-cookie": cookieHeader });
 }
 
-/** GET /d/:token/file — the file itself, only inside the window and with the cookie from the correct code. */
+/**
+ * GET /d/:token/file — the file itself, once, with the cookie from the correct code. The download is taken before the
+ * file is sent (two requests at once get one file); `giveBack` allows another try when it broke off before the end.
+ */
 export async function downloadFile(app: AppContext, token: string, cookie: string | undefined) {
   const l = await load(app, token);
   if (!l) return { error: html(404, token, { kind: "invalid" }, EMPTY_INFO) } as const;
@@ -363,12 +367,19 @@ export async function downloadFile(app: AppContext, token: string, cookie: strin
   const store = fileStore(app);
   const size = await store.size(l.magnet.fileKey);
   if (size === undefined) return { error: html(410, token, { kind: "gone" }, l.info) } as const;
+  const windowUntil = l.code.windowUntil;
+  const taken = await app.db.update(downloadCodes).set({ windowUntil: null }).where(and(eq(downloadCodes.id, l.code.id), isNotNull(downloadCodes.windowUntil))).returning({ id: downloadCodes.id });
+  if (taken.length === 0) return { error: html(403, token, { kind: "used" }, l.info) } as const;
   const extension = l.magnet.fileType === "epub" ? "epub" : "pdf";
   const base = (l.magnet.title || "free-book").replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 80) || "free-book";
   const ascii = base.replace(/[^\x20-\x7e]/g, "").replace(/"/g, "") || "free-book";
   return {
     stream: store.open(l.magnet.fileKey),
+    async giveBack() {
+      await app.db.update(downloadCodes).set({ windowUntil }).where(eq(downloadCodes.id, l.code.id));
+    },
     headers: {
+      "x-accel-buffering": "no", // a proxy must not take the whole file ahead of the reader: a broken download would look finished
       "content-type": extension === "epub" ? "application/epub+zip" : "application/pdf",
       "content-length": String(size),
       "content-disposition": `attachment; filename="${ascii}.${extension}"; filename*=UTF-8''${encodeURIComponent(`${base}.${extension}`)}`,

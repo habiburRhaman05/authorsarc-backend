@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
+import { get } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -73,8 +74,9 @@ describe("lead magnet: setup, signup delivery and one-time download", { skip }, 
     ]);
     return server.inject({ method: "POST", url: "/api/me/lead-magnet/file", headers: { ...headers, "content-type": `multipart/form-data; boundary=${boundary}` }, payload: body });
   };
+  let visitor = 0; // the form allows 10 tries an hour per visitor
   const signup = (email: string, firstName = "Fay") =>
-    server.inject({ method: "POST", url: `/api/public/forms/${LOC}`, headers: json, payload: { form: "fan", firstName, email } });
+    server.inject({ method: "POST", url: `/api/public/forms/${LOC}`, headers: { ...json, "x-forwarded-for": `198.51.100.${++visitor}` }, payload: { form: "fan", firstName, email } });
   const lead = (email: string) => `lead-${email.split("@")[0]}`;
   /** A fan without a code opens the link and presses "Email me my code". */
   const claim = async (email: string, firstName = "Fay") => {
@@ -251,19 +253,23 @@ describe("lead magnet: setup, signup delivery and one-time download", { skip }, 
 
     const ok = await server.inject({ method: "POST", url: `/d/${token}`, headers: { "content-type": "application/x-www-form-urlencoded" }, payload: `code=${code.toLowerCase().replace("-", " ")}` });
     assert.equal(ok.statusCode, 200);
-    assert.match(ok.body, /download should start/);
+    assert.match(ok.body, /Your book is downloading/);
+    assert.equal(/Download again/.test(ok.body), false);
     const cookie = String(ok.headers["set-cookie"]).split(";")[0]!;
     const file = await server.inject({ method: "GET", url: `/d/${token}/file`, headers: { cookie } });
     assert.equal(file.statusCode, 200);
     assert.equal(file.rawPayload.equals(PDF), true);
     assert.match(String(file.headers["content-disposition"]), /attachment; filename="Chapter One\.pdf"/);
-    assert.equal((await server.inject({ method: "GET", url: `/d/${token}/file`, headers: { cookie } })).statusCode, 200, "retries inside the window");
+    assert.equal((await server.inject({ method: "GET", url: `/d/${token}/file`, headers: { cookie } })).statusCode, 403, "one code, one download");
+    const reload = await server.inject({ method: "GET", url: `/d/${token}`, headers: { cookie } });
+    assert.match(reload.body, /already been used/);
+    assert.equal(/http-equiv="refresh"/.test(reload.body), false, "reloading starts nothing");
+    const resent = await server.inject({ method: "POST", url: `/d/${token}`, headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, payload: `code=${code}` });
+    assert.match(resent.body, /already been used/, "reloading the page after the code sends the form again");
 
     const again = await server.inject({ method: "POST", url: `/d/${token}`, headers: { "content-type": "application/x-www-form-urlencoded" }, payload: `code=${code}` });
     assert.match(again.body, /already been used/);
     assert.equal((await server.inject({ method: "GET", url: `/d/${token}/file` })).statusCode, 403, "another browser can't use it");
-    t.setNow(new Date("2026-12-02T15:11:00Z"));
-    assert.equal((await server.inject({ method: "GET", url: `/d/${token}/file`, headers: { cookie } })).statusCode, 403, "window closed");
 
     await new Promise((resolve) => setTimeout(resolve, 50));
     const crm = t.ghl.calls.filter((c) => c.op === "updateLocationContact").at(-1)?.args[2] as any;
@@ -275,6 +281,48 @@ describe("lead magnet: setup, signup delivery and one-time download", { skip }, 
     assert.deepEqual([stats.issued, stats.used, stats.downloads, stats.fansDownloaded], [1, 1, 1, 1]);
   });
 
+  it("a download that breaks off can be tried again within 10 minutes; two at once get one file", async () => {
+    const big = Buffer.concat([PDF, Buffer.alloc(30 * 1024 * 1024, 66)]);
+    assert.equal((await upload("big.pdf", big)).statusCode, 200);
+    assert.equal((await call("PUT", "/api/me/lead-magnet", { title: "Big", active: true })).statusCode, 200);
+    await signup("cut@example.com");
+    const { token, code } = issuedFor("cut@example.com");
+    const ok = await server.inject({ method: "POST", url: `/d/${token}`, headers: { "content-type": "application/x-www-form-urlencoded", "x-forwarded-for": "203.0.113.31" }, payload: `code=${code}` });
+    const headers = { cookie: String(ok.headers["set-cookie"]).split(";")[0]! };
+    const fileUrl = `/d/${token}/file`;
+    const windowOf = async () => (await t.app.db.select().from(downloadCodes))[0]!.windowUntil;
+    const base = await server.listen({ port: 0, host: "127.0.0.1" });
+    const cut = () => new Promise<void>((resolve, reject) => {
+      get(`${base}${fileUrl}`, { headers }, (res) => res.once("data", () => { res.destroy(); resolve(); })).on("error", reject);
+    });
+    const reopened = async () => {
+      for (let i = 0; i < 100 && !(await windowOf()); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.ok(await windowOf(), "a broken download opens again");
+    };
+    await cut();
+    await reopened();
+    const whole = await fetch(`${base}${fileUrl}`, { headers });
+    assert.equal((await whole.arrayBuffer()).byteLength, big.length);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(await windowOf(), null, "over a real connection too");
+    await t.app.db.update(downloadCodes).set({ windowUntil: new Date("2026-12-02T15:10:00Z") });
+    assert.equal((await server.inject({ method: "HEAD", url: fileUrl, headers })).statusCode, 404);
+    const both = await Promise.all([server.inject({ method: "GET", url: fileUrl, headers }), server.inject({ method: "GET", url: fileUrl, headers })]);
+    assert.deepEqual(both.map((r) => r.statusCode).sort(), [200, 403]);
+    assert.equal(both.find((r) => r.statusCode === 200)!.rawPayload.length, big.length);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(await windowOf(), null, "a finished download stays finished");
+  });
+
+  it("after a broken download, the 10 minutes still end", async () => {
+    await switchOn();
+    await signup("slow@example.com");
+    const { token, code } = issuedFor("slow@example.com");
+    const ok = await server.inject({ method: "POST", url: `/d/${token}`, headers: { "content-type": "application/x-www-form-urlencoded", "x-forwarded-for": "203.0.113.32" }, payload: `code=${code}` });
+    t.setNow(new Date("2026-12-02T15:11:00Z"));
+    assert.equal((await server.inject({ method: "GET", url: `/d/${token}/file`, headers: { cookie: String(ok.headers["set-cookie"]).split(";")[0]! } })).statusCode, 403);
+  });
+
   it("five wrong codes lock the link for an hour", async () => {
     await switchOn();
     await signup("wrong@example.com");
@@ -284,7 +332,7 @@ describe("lead magnet: setup, signup delivery and one-time download", { skip }, 
     assert.match((await post("AAAA-AAAA")).body, /Too many wrong codes/);
     assert.match((await post(code)).body, /Too many wrong codes/, "even the right code waits");
     t.setNow(new Date("2026-12-02T16:01:00Z"));
-    assert.match((await post(code)).body, /download should start/);
+    assert.match((await post(code)).body, /Your book is downloading/);
   });
 
   it("new code by email: not twice a day; the old code stops working", async () => {
