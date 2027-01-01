@@ -38,8 +38,8 @@ const day = (date: Date): string => date.toISOString().slice(0, 10);
 /** One click through to Amazon. With an email the reader also joins the author's list, in the background. */
 export async function saveBookClick(app: AppContext, locationId: string, input: Record<string, unknown>): Promise<void> {
   const line = (key: string, max: number) => str(input[key]).trim().replace(/\s+/g, " ").slice(0, max);
-  // Hidden "company" field: people never fill it, bots usually do. Answer as if it worked.
-  if (line("company", 200)) return;
+  // Hidden field: answer bots as if it worked. Not "company": browsers autofill that, which lost real readers.
+  if (line("aa_hp", 200)) return;
   const email = line("email", 201).toLowerCase();
   const firstName = line("firstName", 60);
   if (email) {

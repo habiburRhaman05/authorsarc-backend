@@ -29,6 +29,8 @@ export function classifyPages(pages: Array<{ id: string; name: string }>): Parti
   const rest: string[] = [];
   for (const page of pages) {
     const name = page.name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    // Old pages left in a template ("About the Book - old design") are never linked.
+    if (/\b(old|unused)\b/.test(name)) continue;
     const terms = /\bterms\b/.test(name), privacy = /\b(privacy|policy)\b/.test(name);
     // One combined legal page ("Privacy Policy and Terms") fills both links.
     if (terms || privacy) {
@@ -37,10 +39,16 @@ export function classifyPages(pages: Array<{ id: string; name: string }>): Parti
     } else if (/\breviews?\b/.test(name)) put("reviews", page.id);
     else if (/\bcontact\b/.test(name)) put("contact", page.id);
     else if (/\bauthor\b/.test(name)) put("aboutAuthor", page.id);
-    else if (/\babout\b/.test(name) && /\bbook\b/.test(name)) put("aboutBook", page.id);
-    else if (/\bbooks\b/.test(name)) put("books", page.id);
+    else if (/\babout\b/.test(name) && /\bbooks?\b/.test(name)) put("aboutBook", page.id);
+    else if (/\bbooks\b/.test(name) || /\bbuy\b.*\bbook\b/.test(name)) put("books", page.id);
     else if (/\bhome\b/.test(name)) put("home", page.id);
     else rest.push(page.id);
+  }
+  // Only one legal page: it fills both links, whatever its name.
+  const legal = found.privacy ?? found.terms;
+  if (legal !== undefined) {
+    put("privacy", legal);
+    put("terms", legal);
   }
   // Styles whose home page has no "home" in its name ("AuthorsARC Bold"): the first page that is nothing else.
   if (found.home === undefined && rest[0] !== undefined) found.home = rest[0];

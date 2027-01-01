@@ -33,6 +33,11 @@ describe("page links", () => {
     assert.deepEqual(found, { home: "p0", reviews: "p1", terms: "p2", privacy: "p2", books: "p3" });
   });
 
+  it("Bold copy: old pages are skipped, and a single legal page fills both links", () => {
+    const found = classifyPages(pages(["Bold About Book - old design (unused)", "Home Clone", "Buy the Book Clone", "About the Books Clone", "Privacy-policy"]));
+    assert.deepEqual(found, { home: "p1", books: "p2", aboutBook: "p3", privacy: "p4", terms: "p4" });
+  });
+
   it("pages that are missing are simply left out", () => {
     assert.deepEqual(classifyPages(pages(["Home", "Contact"])), { home: "p0", contact: "p1" });
   });

@@ -69,10 +69,10 @@ describe("buy button pop-up", { skip: hasDatabase ? false : "DATABASE_URL is not
     assert.equal((await post({ email: "a@example.com" })).statusCode, 400);
     assert.equal((await post({ firstName: "A", email: "nope" })).statusCode, 400);
     assert.equal((await post({ firstName: "A", email: "a@example.com" }, "locNobody999")).statusCode, 404);
-    assert.equal((await post({ firstName: "A", email: "a@example.com", company: "Spam" })).statusCode, 200);
+    assert.equal((await post({ firstName: "A", email: "a@example.com", aa_hp: "Spam" })).statusCode, 200);
     assert.equal(jobs().length, before);
     const codes = [];
-    for (let i = 0; i < 31; i++) codes.push((await post({ company: "x" }, "locWriter123", "10.1.1.1")).statusCode);
+    for (let i = 0; i < 31; i++) codes.push((await post({ aa_hp: "x" }, "locWriter123", "10.1.1.1")).statusCode);
     assert.deepEqual([codes[29], codes[30]], [200, 429]);
   });
 

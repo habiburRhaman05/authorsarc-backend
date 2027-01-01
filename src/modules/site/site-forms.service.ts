@@ -20,8 +20,8 @@ export async function submitSiteForm(app: AppContext, locationId: string, input:
     (typeof input[key] === "string" ? (input[key] as string) : "").trim().replace(/[ \t]+/g, " ").slice(0, max);
   const kind = text("form", 20) || "fan";
   if (!TAGS[kind]) return { status: 400, body: { error: "Unknown form." } };
-  // Hidden "company" field: people never fill it, bots usually do. Answer as if it worked.
-  if (text("company", 200)) return { status: 200, body: { ok: true } };
+  // Hidden field: answer bots as if it worked. Not "company": browsers autofill that, which lost real messages.
+  if (text("aa_hp", 200)) return { status: 200, body: { ok: true } };
   if (!/^[A-Za-z0-9]{8,40}$/.test(locationId)) return { status: 404, body: { error: "This form is not connected yet." } };
 
   const firstName = text("firstName", 60);

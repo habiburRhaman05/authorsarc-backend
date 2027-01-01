@@ -56,9 +56,12 @@ describe("website forms (reader list and contact)", { skip }, () => {
     assert.equal((await post("locWriter123", { form: "fan", email: "a@example.com" }, "10.0.0.3")).json().field, "firstName");
     assert.equal((await post("locNobody999", { form: "fan", firstName: "A", email: "a@example.com" }, "10.0.0.3")).statusCode, 404);
     assert.equal((await post("locWriter123", { form: "order", firstName: "A", email: "a@example.com" }, "10.0.0.3")).statusCode, 400);
-    const bot = await post("locWriter123", { form: "fan", firstName: "A", email: "a@example.com", company: "Spam Inc" }, "10.0.0.3");
+    const bot = await post("locWriter123", { form: "fan", firstName: "A", email: "a@example.com", aa_hp: "Spam Inc" }, "10.0.0.3");
     assert.equal(bot.statusCode, 200);
     assert.equal(leads().length, 0, "nothing reached GHL");
+    // A browser that autofills "company" is still a real person.
+    await post("locWriter123", { form: "fan", firstName: "A", email: "a@example.com", company: "Real Inc" }, "10.0.0.3");
+    assert.equal(leads().length, 1);
   });
 
   it("answers 503 when GHL fails, and limits one visitor to 10 tries an hour", async () => {
